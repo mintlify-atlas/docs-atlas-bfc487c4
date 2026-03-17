@@ -1,0 +1,143 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "dd-trace-js",
+  "projectDescription": "Datadog APM tracing client for Node.js that provides automatic and manual instrumentation for distributed tracing, profiling, AppSec, LLM observability, and more.",
+  "theme": "linden",
+  "primaryColor": "#7341af",
+  "lightColor": "#baa0d7",
+  "darkColor": "#e4daef",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "compatibility"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/overview",
+              "configuration/environment-variables",
+              "configuration/sampling"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/tracing",
+              "concepts/spans",
+              "concepts/context-propagation"
+            ]
+          },
+          {
+            "group": "Instrumentation",
+            "pages": [
+              "instrumentation/automatic",
+              "instrumentation/manual",
+              "instrumentation/opentelemetry"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/profiling",
+              "features/appsec",
+              "features/llm-observability",
+              "features/data-streams",
+              "features/dynamic-instrumentation",
+              "features/runtime-metrics"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/overview",
+              "integrations/web-frameworks",
+              "integrations/databases",
+              "integrations/messaging",
+              "integrations/ai-ml"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/esm-support",
+              "guides/serverless",
+              "guides/bundling",
+              "guides/log-injection",
+              "guides/migration"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Tracer",
+            "pages": [
+              "api/tracer",
+              "api/span",
+              "api/span-context",
+              "api/scope"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "api/appsec",
+              "api/llmobs",
+              "api/dogstatsd",
+              "api/data-streams"
+            ]
+          },
+          {
+            "group": "Plugin Configuration",
+            "pages": [
+              "api/plugins"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automatic instrumentation for 100+ Node.js libraries and frameworks",
+    "Distributed tracing with OpenTracing and OpenTelemetry compatibility",
+    "Application Security Management (AppSec) with WAF and RASP",
+    "LLM Observability for AI/ML applications",
+    "Continuous Profiling for Node.js applications",
+    "Data Streams Monitoring for event-driven architectures",
+    "Dynamic Instrumentation (Live Debugging) without redeployment",
+    "Runtime metrics collection and reporting",
+    "Log injection for trace-log correlation",
+    "ESM (ECMAScript Modules) support"
+  ],
+  "publicApiSurface": [
+    "tracer.init(options)",
+    "tracer.trace(name, options, fn)",
+    "tracer.wrap(name, options, fn)",
+    "tracer.startSpan(name, options)",
+    "tracer.scope()",
+    "tracer.inject(spanContext, format, carrier)",
+    "tracer.extract(format, carrier)",
+    "tracer.use(plugin, config)",
+    "tracer.setUser(user)",
+    "tracer.appsec",
+    "tracer.llmobs",
+    "tracer.dogstatsd",
+    "tracer.dataStreamsCheckpointer",
+    "tracer.aiguard",
+    "tracer.setBaggageItem(key, value)",
+    "tracer.getBaggageItem(key)",
+    "tracer.getAllBaggageItems()",
+    "tracer.removeBaggageItem(key)",
+    "tracer.removeAllBaggageItems()"
+  ]
+}
