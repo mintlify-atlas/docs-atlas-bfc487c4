@@ -1,0 +1,218 @@
+---
+title: "Log injection and correlation"
+description: "Automatically inject trace and span IDs into log records to correlate logs with traces in Datadog."
+keywords: ["log injection", "log correlation", "trace id", "span id", "winston", "pino", "bunyan"]
+---
+
+Log injection adds the current trace and span identifiers to every log record your application emits. This lets you correlate a log line in Datadog Log Management with the exact trace that produced it.
+
+## What gets injected
+
+When log injection is enabled and a supported logger is used, the following fields are added to each log record:
+
+| Field | Description |
+|---|---|
+| `dd.trace_id` | The ID of the current trace |
+| `dd.span_id` | The ID of the current span |
+| `dd.service` | The service name configured in `DD_SERVICE` |
+| `dd.env` | The environment configured in `DD_ENV` |
+| `dd.version` | The version configured in `DD_VERSION` |
+
+These fields are nested under a `dd` key in the log record object.
+
+## Enabling log injection
+
+<Tabs>
+  <Tab title="Environment variable">
+    Set `DD_LOGS_INJECTION=true` before starting your application:
+
+    ```bash
+    DD_LOGS_INJECTION=true node app.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    Pass `logInjection: true` when initializing the tracer:
+
+    ```javascript
+    const tracer = require('dd-trace')
+
+    tracer.init({
+      logInjection: true,
+    })
+    ```
+
+    Initialize the tracer before importing your logger.
+  </Tab>
+</Tabs>
+
+<Note>
+Log injection is disabled by default. The `logInjection` option defaults to `false`.
+</Note>
+
+## Supported loggers
+
+Log injection is implemented as a plugin for each supported logger. When `logInjection` is enabled and a supported logger is loaded, the plugin automatically intercepts log calls and injects the `dd` correlation fields.
+
+Supported loggers:
+
+- **winston** — via the `winston` plugin
+- **pino** — via the `pino` plugin
+- **bunyan** — via the `bunyan` plugin
+
+The injection is transparent: your application code does not change. The logger receives an augmented log object with the `dd` field added via a Proxy, so the injection is non-destructive and does not mutate the original message object.
+
+## Examples
+
+<Tabs>
+  <Tab title="Winston">
+    ```javascript app.js
+    const tracer = require('dd-trace').init({ logInjection: true })
+    const winston = require('winston')
+
+    const logger = winston.createLogger({
+      transports: [new winston.transports.Console()],
+      format: winston.format.json(),
+    })
+
+    logger.info('user logged in', { userId: 42 })
+    ```
+
+    Output:
+
+    ```json
+    {
+      "level": "info",
+      "message": "user logged in",
+      "userId": 42,
+      "dd": {
+        "trace_id": "1234567890123456789",
+        "span_id": "9876543210987654321",
+        "service": "my-service",
+        "env": "production",
+        "version": "1.0.0"
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Pino">
+    ```javascript app.js
+    const tracer = require('dd-trace').init({ logInjection: true })
+    const pino = require('pino')
+
+    const logger = pino()
+
+    logger.info({ userId: 42 }, 'user logged in')
+    ```
+
+    Output:
+
+    ```json
+    {
+      "level": 30,
+      "time": 1700000000000,
+      "msg": "user logged in",
+      "userId": 42,
+      "dd": {
+        "trace_id": "1234567890123456789",
+        "span_id": "9876543210987654321",
+        "service": "my-service",
+        "env": "production",
+        "version": "1.0.0"
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Bunyan">
+    ```javascript app.js
+    const tracer = require('dd-trace').init({ logInjection: true })
+    const bunyan = require('bunyan')
+
+    const logger = bunyan.createLogger({ name: 'my-app' })
+
+    logger.info({ userId: 42 }, 'user logged in')
+    ```
+
+    Output:
+
+    ```json
+    {
+      "name": "my-app",
+      "hostname": "host",
+      "pid": 1234,
+      "level": 30,
+      "userId": 42,
+      "dd": {
+        "trace_id": "1234567890123456789",
+        "span_id": "9876543210987654321",
+        "service": "my-app",
+        "env": "production",
+        "version": "1.0.0"
+      },
+      "msg": "user logged in",
+      "time": "2024-01-01T00:00:00.000Z",
+      "v": 0
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Manual log injection
+
+If you use a logger that is not in the supported list, or if you need to inject trace context into a custom logging pipeline, you can retrieve the correlation fields manually.
+
+```javascript
+const tracer = require('dd-trace').init({ logInjection: false })
+
+function getLogContext () {
+  const span = tracer.scope().active()
+  if (!span) {
+    return {}
+  }
+
+  const context = span.context()
+  return {
+    trace_id: context.toTraceId(),
+    span_id: context.toSpanId(),
+    service: tracer._service,
+    env: tracer._env,
+    version: tracer._version,
+  }
+}
+
+// Use in a custom logger:
+function log (level, message, meta = {}) {
+  console.log(JSON.stringify({
+    level,
+    message,
+    ...meta,
+    dd: getLogContext(),
+  }))
+}
+
+log('info', 'user logged in', { userId: 42 })
+```
+
+Alternatively, use the tracer's `inject()` method with the `LOG` format:
+
+```javascript
+const { formats } = require('dd-trace')
+
+const span = tracer.scope().active()
+const carrier = {}
+
+if (span) {
+  tracer.inject(span, formats.LOG, carrier)
+}
+
+// carrier now has: { dd: { trace_id, span_id, service, env, version } }
+```
+
+## Viewing correlated logs in Datadog
+
+Once log injection is enabled and your logs are flowing to Datadog Log Management:
+
+1. Open a trace in the APM trace view.
+2. Click **Logs** in the trace detail panel.
+3. Datadog displays all log lines that share the same `dd.trace_id`, correlated with the spans that produced them.
+
+For this correlation to work, your log processor in Datadog must be configured to parse the `dd.trace_id` field. If you are using the Datadog Agent to collect logs, this is handled automatically.

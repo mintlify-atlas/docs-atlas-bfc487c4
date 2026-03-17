@@ -1,80 +1,194 @@
 ---
 title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+description: "Get your Node.js application sending traces to Datadog in minutes."
 ---
 
-## Get started in three steps
+<Steps>
+  <Step title="Install dd-trace">
+    Install the package using your preferred package manager. For new projects, use the latest v5 release which requires Node.js >= 18.
 
-Get your documentation site running locally and make your first customization.
+    <CodeGroup>
+    ```bash npm
+    npm install dd-trace
+    ```
+    ```bash yarn
+    yarn add dd-trace
+    ```
+    ```bash pnpm
+    pnpm add dd-trace
+    ```
+    </CodeGroup>
 
-### Step 1: Set up your local environment
+    <Note>
+      dd-trace v5 requires Node.js 18 or later. If you are on Node.js 16, install `dd-trace@4`. For Node.js 14, use `dd-trace@3`.
+    </Note>
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Initialize the tracer">
+    The tracer **must** be initialized before any other module is imported. Create a dedicated `tracer.js` file and require it first.
 
-### Step 2: Deploy your changes
+    ```javascript tracer.js
+    'use strict'
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    const tracer = require('dd-trace').init({
+      service: 'my-service',    // Your service name
+      env: 'production',        // Deployment environment
+      version: '1.0.0',         // Application version
+    })
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    module.exports = tracer
+    ```
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    Then require it at the very top of your entry point:
 
-### Step 3: Go live
+    ```javascript app.js
+    // Must be the first require
+    require('./tracer')
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    // Now import your other dependencies
+    const express = require('express')
+    const app = express()
+    ```
+
+    <Warning>
+      If you import `dd-trace` after other modules, those modules will not be instrumented. The tracer hooks into Node.js's module loading system, so it must run before any other `require` calls.
+    </Warning>
+
+    You can also configure the tracer using environment variables instead of programmatic options:
+
+    | Environment Variable | Description | Example |
+    |---|---|---|
+    | `DD_SERVICE` | Service name | `my-api` |
+    | `DD_ENV` | Environment | `production` |
+    | `DD_VERSION` | Application version | `1.2.3` |
+    | `DD_AGENT_HOST` | Agent hostname | `localhost` |
+    | `DD_TRACE_AGENT_PORT` | Agent port | `8126` |
+  </Step>
+
+  <Step title="Automatic instrumentation">
+    Once the tracer is initialized, it automatically instruments supported libraries. No additional code changes are needed for frameworks like Express, Fastify, PostgreSQL, Redis, and 100+ others.
+
+    ```javascript app.js
+    require('./tracer')  // Initialize tracer first
+
+    const express = require('express')
+    const { Client } = require('pg')
+
+    const app = express()
+
+    // Express routes are automatically traced
+    app.get('/users/:id', async (req, res) => {
+      const client = new Client()
+      await client.connect()
+
+      // PostgreSQL queries are automatically traced
+      const result = await client.query('SELECT * FROM users WHERE id = $1', [req.params.id])
+      await client.end()
+
+      res.json(result.rows[0])
+    })
+
+    app.listen(3000)
+    ```
+
+    This will automatically create spans for:
+    - HTTP requests handled by Express
+    - PostgreSQL queries
+    - Any other supported integrations you use
+  </Step>
+
+  <Step title="Manual instrumentation">
+    Use `tracer.trace()` to create custom spans for code that isn't automatically instrumented.
+
+    ```javascript
+    const tracer = require('dd-trace')
+
+    async function processOrder(orderId) {
+      return tracer.trace('order.process', {
+        service: 'order-service',
+        resource: `order:${orderId}`,
+        type: 'worker',
+      }, async (span) => {
+        span.setTag('order.id', orderId)
+
+        try {
+          const order = await fetchOrder(orderId)
+          span.setTag('order.total', order.total)
+          await fulfillOrder(order)
+          return order
+        } catch (err) {
+          span.setTag('error', err)
+          throw err
+        }
+      })
+    }
+    ```
+
+    To get the currently active span:
+
+    ```javascript
+    const span = tracer.scope().active()
+    if (span) {
+      span.setTag('custom.tag', 'value')
+    }
+    ```
+  </Step>
+
+  <Step title="Start the Datadog Agent">
+    dd-trace sends trace data to the Datadog Agent, which must be running. The default connection is `localhost:8126`.
+
+    Start the Agent with Docker:
+
+    ```bash
+    docker run -d \
+      --name datadog-agent \
+      -e DD_API_KEY=<YOUR_API_KEY> \
+      -e DD_APM_ENABLED=true \
+      -p 8126:8126 \
+      gcr.io/datadoghq/agent:7
+    ```
+
+    Then run your application:
+
+    ```bash
+    DD_SERVICE=my-service DD_ENV=staging node app.js
+    ```
+
+    <Tip>
+      After starting your application, navigate to the [APM Traces](https://app.datadoghq.com/apm/traces) page in Datadog to see your traces appear within a minute.
+    </Tip>
+  </Step>
+
+  <Step title="ESM applications (optional)">
+    For applications using ECMAScript Modules (ESM with `.mjs` files or `"type": "module"` in `package.json`), use the `--import` flag instead:
+
+    ```bash
+    node --import dd-trace/initialize.mjs app.mjs
+    ```
+
+    Or with environment variable configuration:
+
+    ```bash
+    DD_SERVICE=my-service DD_ENV=production node --import dd-trace/initialize.mjs app.mjs
+    ```
+
+    See the [ESM support guide](/guides/esm-support) for more details.
+  </Step>
+</Steps>
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Configuration" icon="sliders" href="/configuration/overview">
+    Learn about all available configuration options and environment variables.
+  </Card>
+  <Card title="Integrations" icon="plug" href="/integrations/overview">
+    Browse the full list of supported libraries and frameworks.
+  </Card>
+  <Card title="Manual instrumentation" icon="pen-to-square" href="/instrumentation/manual">
+    Learn how to create custom spans for your application logic.
+  </Card>
+  <Card title="Features" icon="star" href="/features/profiling">
+    Enable profiling, AppSec, LLM observability, and more.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

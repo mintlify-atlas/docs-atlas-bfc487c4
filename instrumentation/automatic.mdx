@@ -1,0 +1,617 @@
+---
+title: "Automatic instrumentation"
+description: "How dd-trace automatically instruments supported libraries and frameworks with zero code changes."
+keywords: ["auto-instrumentation", "plugins", "integrations", "require", "import"]
+---
+
+Automatic instrumentation patches supported libraries at require/import time. Once `dd-trace` is initialized before any other module, it hooks into Node.js's module loading system to wrap instrumented functions and emit spans automatically. No changes to your application code are needed.
+
+## How it works
+
+When you call `tracer.init()`, dd-trace registers hooks with Node.js's `require` and (for ESM) the `--import` loader. Each built-in plugin subscribes to a diagnostic channel that fires when a matching module is loaded. The plugin then patches the module's exported API to create and finish spans around instrumented operations.
+
+<Note>
+For ESM applications, pass `--import dd-trace/register` as a Node.js flag **before** your entry point. CommonJS applications only need `require('dd-trace').init()` as the first line.
+</Note>
+
+## Setup
+
+<Tabs>
+  <Tab title="CommonJS">
+    ```javascript server.js
+    // Must be the very first require in your application
+    const tracer = require('dd-trace').init()
+
+    // All subsequent requires are automatically instrumented
+    const express = require('express')
+    const pg = require('pg')
+    ```
+  </Tab>
+  <Tab title="ESM">
+    ```bash
+    node --import dd-trace/register server.mjs
+    ```
+
+    ```javascript server.mjs
+    // No explicit import of dd-trace needed — the loader handles it
+    import express from 'express'
+    import pg from 'pg'
+    ```
+  </Tab>
+  <Tab title="TypeScript">
+    ```typescript server.ts
+    // Must be first — before any other imports
+    import tracer from 'dd-trace'
+    tracer.init()
+
+    import express from 'express'
+    ```
+  </Tab>
+</Tabs>
+
+## Configuring a plugin
+
+Use `tracer.use()` to configure a plugin after initialization. Call it before the module is first imported so the configuration is applied when the plugin loads.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+// Override the service name for Express spans
+tracer.use('express', {
+  service: 'my-web-service',
+  middleware: true,
+})
+
+// Use a custom service name per Redis instance
+tracer.use('ioredis', {
+  service: 'cache',
+  splitByInstance: true,
+})
+
+// Configure HTTP client instrumentation
+tracer.use('http', {
+  client: {
+    splitByDomain: true,
+    blocklist: [/healthcheck/],
+  },
+})
+```
+
+## Disabling a plugin
+
+Pass `false` as the second argument to `tracer.use()` to disable a plugin entirely.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+// Disable DNS instrumentation
+tracer.use('dns', false)
+
+// Disable filesystem instrumentation
+tracer.use('fs', false)
+```
+
+You can also disable plugins via environment variable:
+
+```bash
+DD_TRACE_DNS_ENABLED=false DD_TRACE_FS_ENABLED=false node server.js
+```
+
+To disable **all** built-in plugins and opt in selectively:
+
+```javascript
+const tracer = require('dd-trace').init({
+  plugins: false,
+})
+
+// Only enable what you need
+tracer.use('express')
+tracer.use('pg')
+```
+
+## Supported integrations
+
+All plugins listed below are enabled by default. Click a plugin name to see its configuration options.
+
+### Web frameworks
+
+<AccordionGroup>
+  <Accordion title="express">
+    ```javascript
+    tracer.use('express', {
+      service: 'my-web-service',
+      // Block specific paths from being traced
+      blocklist: ['/health', /^\/internal\//],
+      // Only trace these paths
+      allowlist: [/^\/api\//],
+      // Don't trace spans for each middleware function
+      middleware: false,
+      // Custom error detection
+      validateStatus: code => code < 500,
+      // Headers to capture as span tags
+      headers: ['x-request-id', 'x-user-id'],
+    })
+    ```
+  </Accordion>
+  <Accordion title="fastify">
+    ```javascript
+    tracer.use('fastify', {
+      service: 'my-fastify-service',
+      middleware: true,
+      validateStatus: code => code < 500,
+    })
+    ```
+  </Accordion>
+  <Accordion title="hapi">
+    ```javascript
+    tracer.use('hapi', {
+      service: 'my-hapi-service',
+      validateStatus: code => code < 500,
+    })
+    ```
+  </Accordion>
+  <Accordion title="koa">
+    ```javascript
+    tracer.use('koa', {
+      service: 'my-koa-service',
+      middleware: true,
+    })
+    ```
+  </Accordion>
+  <Accordion title="restify">
+    ```javascript
+    tracer.use('restify', {
+      service: 'my-restify-service',
+      validateStatus: code => code < 500,
+    })
+    ```
+  </Accordion>
+  <Accordion title="hono">
+    ```javascript
+    tracer.use('hono', {
+      service: 'my-hono-service',
+    })
+    ```
+  </Accordion>
+  <Accordion title="next">
+    ```javascript
+    tracer.use('next', {
+      service: 'my-next-service',
+      hooks: {
+        request: (span, req, res) => {
+          span.setTag('custom.tag', req.headers['x-custom'])
+        },
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="connect">
+    ```javascript
+    tracer.use('connect', {
+      service: 'my-connect-service',
+      middleware: true,
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### HTTP clients
+
+<AccordionGroup>
+  <Accordion title="http">
+    ```javascript
+    tracer.use('http', {
+      // Configure client and server separately
+      client: {
+        // Use target hostname as service name
+        splitByDomain: true,
+        blocklist: [/healthcheck/],
+        validateStatus: code => code < 400 || code >= 500,
+        hooks: {
+          request: (span, req, res) => {
+            span.setTag('custom.tag', req.getHeader('x-custom'))
+          },
+        },
+      },
+      server: {
+        validateStatus: code => code < 500,
+        headers: ['x-forwarded-for'],
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="http2">
+    ```javascript
+    tracer.use('http2', {
+      client: {
+        splitByDomain: true,
+        validateStatus: code => code < 400 || code >= 500,
+      },
+      server: {
+        validateStatus: code => code < 500,
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="fetch">
+    ```javascript
+    tracer.use('fetch', {
+      splitByDomain: true,
+      blocklist: [/\/healthz/],
+      hooks: {
+        request: (span, req, res) => {},
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="undici">
+    ```javascript
+    tracer.use('undici', {
+      splitByDomain: true,
+      blocklist: [/\/healthz/],
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Databases
+
+<AccordionGroup>
+  <Accordion title="pg (PostgreSQL)">
+    ```javascript
+    tracer.use('pg', {
+      service: (params) => `pg-${params.database}`,
+      dbmPropagationMode: 'full',
+    })
+    ```
+  </Accordion>
+  <Accordion title="mysql">
+    ```javascript
+    tracer.use('mysql', {
+      service: (params) => `mysql-${params.database}`,
+    })
+    ```
+  </Accordion>
+  <Accordion title="mysql2">
+    ```javascript
+    tracer.use('mysql2', {
+      service: 'mysql-primary',
+    })
+    ```
+  </Accordion>
+  <Accordion title="mongodb-core">
+    ```javascript
+    tracer.use('mongodb-core', {
+      service: 'mongo',
+      heartbeatEnabled: false,
+    })
+    ```
+  </Accordion>
+  <Accordion title="mongoose">
+    ```javascript
+    tracer.use('mongoose', {
+      service: 'mongo',
+    })
+    ```
+  </Accordion>
+  <Accordion title="redis">
+    ```javascript
+    tracer.use('redis', {
+      service: 'cache',
+      allowlist: ['get', 'set', 'del'],
+      blocklist: ['ping'],
+    })
+    ```
+  </Accordion>
+  <Accordion title="ioredis">
+    ```javascript
+    tracer.use('ioredis', {
+      service: 'cache',
+      splitByInstance: true,
+      allowlist: ['get', 'set'],
+    })
+    ```
+  </Accordion>
+  <Accordion title="elasticsearch">
+    ```javascript
+    tracer.use('elasticsearch', {
+      service: 'search',
+      hooks: {
+        query: (span, params) => {
+          span.setTag('es.index', params.path)
+        },
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="cassandra-driver">
+    ```javascript
+    tracer.use('cassandra-driver', {
+      service: 'cassandra',
+    })
+    ```
+  </Accordion>
+  <Accordion title="couchbase">
+    ```javascript
+    tracer.use('couchbase', { service: 'couchbase' })
+    ```
+  </Accordion>
+  <Accordion title="oracledb">
+    ```javascript
+    tracer.use('oracledb', {
+      service: (params) => `oracle-${params.connectString}`,
+    })
+    ```
+  </Accordion>
+  <Accordion title="mariadb">
+    ```javascript
+    tracer.use('mariadb', {
+      service: 'mariadb',
+    })
+    ```
+  </Accordion>
+  <Accordion title="tedious (MSSQL)">
+    ```javascript
+    tracer.use('tedious', {
+      service: 'mssql',
+    })
+    ```
+  </Accordion>
+  <Accordion title="prisma">
+    ```javascript
+    tracer.use('prisma', {
+      service: 'db',
+    })
+    ```
+  </Accordion>
+  <Accordion title="knex">
+    ```javascript
+    tracer.use('knex', { enabled: true })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Message queues
+
+<AccordionGroup>
+  <Accordion title="amqplib (RabbitMQ)">
+    ```javascript
+    tracer.use('amqplib', {
+      service: 'rabbitmq',
+    })
+    ```
+  </Accordion>
+  <Accordion title="amqp10">
+    ```javascript
+    tracer.use('amqp10', {
+      service: 'amqp',
+    })
+    ```
+  </Accordion>
+  <Accordion title="kafkajs">
+    ```javascript
+    tracer.use('kafkajs', {
+      service: 'kafka',
+    })
+    ```
+  </Accordion>
+  <Accordion title="confluentinc-kafka-javascript">
+    ```javascript
+    tracer.use('confluentinc-kafka-javascript', {
+      service: 'kafka',
+    })
+    ```
+  </Accordion>
+  <Accordion title="bullmq">
+    ```javascript
+    tracer.use('bullmq', {
+      service: 'queues',
+    })
+    ```
+  </Accordion>
+  <Accordion title="rhea (AMQP 1.0)">
+    ```javascript
+    tracer.use('rhea', {
+      service: 'amqp',
+    })
+    ```
+  </Accordion>
+  <Accordion title="google-cloud-pubsub">
+    ```javascript
+    tracer.use('google-cloud-pubsub', {
+      service: 'pubsub',
+    })
+    ```
+  </Accordion>
+  <Accordion title="azure-service-bus">
+    ```javascript
+    tracer.use('azure-service-bus', {
+      service: 'service-bus',
+    })
+    ```
+  </Accordion>
+  <Accordion title="azure-event-hubs">
+    ```javascript
+    tracer.use('azure-event-hubs', {
+      service: 'event-hubs',
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Logging
+
+Log injection is configured globally on the tracer, not per-plugin. Enable it with `logInjection: true` or the `DD_LOGS_INJECTION=true` environment variable. The logging plugins (winston, bunyan, pino) then automatically inject `dd.trace_id` and `dd.span_id` into log records.
+
+<AccordionGroup>
+  <Accordion title="winston">
+    ```javascript
+    const tracer = require('dd-trace').init({ logInjection: true })
+
+    // dd.trace_id and dd.span_id are injected automatically
+    const winston = require('winston')
+    ```
+  </Accordion>
+  <Accordion title="bunyan">
+    ```javascript
+    const tracer = require('dd-trace').init({ logInjection: true })
+    const bunyan = require('bunyan')
+    ```
+  </Accordion>
+  <Accordion title="pino">
+    ```javascript
+    const tracer = require('dd-trace').init({ logInjection: true })
+    const pino = require('pino')
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### GraphQL
+
+<AccordionGroup>
+  <Accordion title="graphql">
+    ```javascript
+    tracer.use('graphql', {
+      service: 'graphql',
+      // Maximum resolver depth to instrument (-1 = all)
+      depth: 2,
+      // Include query source in spans (may contain PII)
+      source: false,
+      // Record specific variables
+      variables: ['userId'],
+      // Collapse list items into a single span
+      collapse: true,
+      hooks: {
+        execute: (span, args, res) => {
+          span.setTag('graphql.operation', args.operationName)
+        },
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="apollo">
+    ```javascript
+    tracer.use('apollo', {
+      service: 'gateway',
+      source: false,
+      signature: true,
+      hooks: {
+        execute: (span, ctx) => {},
+        fetch: (span, ctx) => {},
+      },
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Testing
+
+<Warning>
+Test instrumentation plugins (jest, vitest, mocha, cucumber, playwright) are only active when running under [Datadog CI Visibility](https://docs.datadoghq.com/continuous_integration/). They do not activate during normal application execution.
+</Warning>
+
+| Plugin | Framework |
+|---|---|
+| `jest` | Jest |
+| `mocha` | Mocha |
+| `vitest` | Vitest |
+| `cucumber` | Cucumber.js |
+| `playwright` | Playwright |
+| `cypress` | Cypress |
+| `selenium` | Selenium WebDriver |
+
+### AI / ML
+
+<AccordionGroup>
+  <Accordion title="openai">
+    ```javascript
+    tracer.use('openai', {
+      service: 'llm',
+    })
+    ```
+    <Note>Set `DD_API_KEY` to enable log forwarding for prompt/completion data. Enable DogStatsD in the agent to collect token usage metrics.</Note>
+  </Accordion>
+  <Accordion title="anthropic">
+    ```javascript
+    tracer.use('anthropic', {
+      service: 'llm',
+    })
+    ```
+  </Accordion>
+  <Accordion title="langchain">
+    ```javascript
+    tracer.use('langchain', {
+      service: 'langchain',
+    })
+    ```
+  </Accordion>
+  <Accordion title="langgraph">
+    ```javascript
+    tracer.use('langgraph', {
+      service: 'langgraph',
+    })
+    ```
+  </Accordion>
+  <Accordion title="aws-sdk">
+    ```javascript
+    tracer.use('aws-sdk', {
+      service: 'aws',
+      // Enable batch propagation for SQS/SNS/Kinesis
+      batchPropagationEnabled: false,
+      hooks: {
+        request: (span, response) => {
+          span.setTag('aws.request_id', response.requestId)
+        },
+      },
+    })
+    ```
+  </Accordion>
+  <Accordion title="google-cloud-vertexai">
+    ```javascript
+    tracer.use('google-cloud-vertexai', {
+      service: 'vertexai',
+    })
+    ```
+  </Accordion>
+  <Accordion title="google-genai">
+    ```javascript
+    tracer.use('google-genai', {
+      service: 'genai',
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### gRPC
+
+<AccordionGroup>
+  <Accordion title="grpc">
+    ```javascript
+    tracer.use('grpc', {
+      service: 'grpc',
+      // Record specific metadata keys as span tags
+      metadata: ['authorization', 'x-request-id'],
+      // Configure client and server separately
+      client: {
+        metadata: ['x-correlation-id'],
+      },
+      server: {
+        metadata: ['user-agent'],
+      },
+    })
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Other Node.js core modules
+
+| Plugin | Module | Notes |
+|---|---|---|
+| `dns` | `node:dns` | DNS lookup spans |
+| `fs` | `node:fs` | File system operation spans |
+| `child_process` | `node:child_process` | Subprocess execution spans |
+| `net` | `node:net` | TCP/IPC connection spans |
+
+<Tip>
+High-frequency modules like `dns`, `fs`, and `net` can generate a large number of spans. Disable them if you don't need that level of detail.
+</Tip>

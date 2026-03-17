@@ -1,0 +1,300 @@
+---
+title: "Context propagation"
+description: "How dd-trace-js passes trace context across service boundaries using HTTP headers and other carriers."
+keywords: ["context propagation", "inject", "extract", "B3", "W3C", "tracecontext", "Datadog", "baggage", "distributed tracing"]
+---
+
+**Context propagation** is the mechanism that allows a trace to span multiple services. When Service A makes an HTTP call to Service B, it encodes the active trace context (trace ID, span ID, sampling decision) into the request headers. Service B reads those headers, creates a child span linked to the same trace, and the two services appear in one unified trace in Datadog.
+
+```
+Service A                           Service B
+┌────────────────────┐              ┌────────────────────┐
+│ span: web.request  │─── inject ──>│ headers contain    │
+│ traceId: abc123    │  x-datadog-  │ traceId: abc123    │
+│ spanId: def456     │  trace-id,   │ parentId: def456   │
+└────────────────────┘  etc.        │ span: web.request  │
+                                    └────────────────────┘
+```
+
+dd-trace handles propagation automatically for all supported HTTP clients and servers. Manual injection and extraction is available when you need to propagate context through non-standard transports.
+
+## Propagation formats
+
+dd-trace supports multiple header formats for encoding trace context. You can enable any combination of formats, and dd-trace will inject and/or extract all enabled formats.
+
+| Format name | Description | Headers used |
+|---|---|---|
+| `datadog` | Datadog native format | `x-datadog-trace-id`, `x-datadog-parent-id`, `x-datadog-sampling-priority`, `x-datadog-origin` |
+| `tracecontext` | W3C TraceContext (recommended for interoperability) | `traceparent`, `tracestate` |
+| `b3multi` | B3 multi-header format | `x-b3-traceid`, `x-b3-spanid`, `x-b3-sampled`, etc. |
+| `b3` | B3 single-header format | `b3` |
+| `baggage` | W3C Baggage | `baggage` |
+
+## Default propagation style
+
+By default, dd-trace injects and extracts using the `datadog` and `tracecontext` formats. The extraction order determines precedence when multiple formats are present in a single request.
+
+You can configure the formats programmatically or with an environment variable:
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    # Use a single format for both inject and extract
+    DD_TRACE_PROPAGATION_STYLE=datadog,tracecontext node app.js
+
+    # Configure inject and extract separately
+    DD_TRACE_PROPAGATION_STYLE_INJECT=datadog,tracecontext
+    DD_TRACE_PROPAGATION_STYLE_EXTRACT=datadog,tracecontext,b3multi
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      tracePropagationStyle: ['datadog', 'tracecontext'],
+
+      // Or configure inject/extract independently:
+      tracePropagationStyle: {
+        inject: ['datadog', 'tracecontext'],
+        extract: ['datadog', 'tracecontext', 'b3multi'],
+      },
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Manual injection
+
+Use `tracer.inject()` to write the active trace context into a carrier object. The carrier is typically a plain object that maps to request headers.
+
+```typescript
+// Signature:
+// tracer.inject(spanContext: SpanContext | Span, format: string, carrier: any): void
+```
+
+```javascript
+const tracer = require('dd-trace')
+const http = require('http')
+
+function callDownstreamService(path, body) {
+  const headers = { 'Content-Type': 'application/json' }
+
+  // Inject the current trace context into the headers object
+  tracer.inject(tracer.scope().active(), 'http_headers', headers)
+
+  // headers now contains x-datadog-trace-id, x-datadog-parent-id, etc.
+  return fetch(`http://downstream-service${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  })
+}
+```
+
+### Carrier formats
+
+The second argument to `inject()` is the carrier format. Use the constants from `dd-trace/ext/formats` or pass the string directly:
+
+| Format constant | String value | Use for |
+|---|---|---|
+| `formats.HTTP_HEADERS` | `'http_headers'` | HTTP request headers |
+| `formats.TEXT_MAP` | `'text_map'` | Any key-value map |
+| `formats.BINARY` | `'binary'` | Binary buffers |
+| `formats.LOG` | `'log'` | Log correlation (read-only, do not use for propagation) |
+
+```javascript
+const tracer = require('dd-trace')
+const { HTTP_HEADERS, TEXT_MAP } = require('dd-trace/ext/formats')
+
+// HTTP headers carrier
+const httpHeaders = {}
+tracer.inject(span, HTTP_HEADERS, httpHeaders)
+
+// Generic text map carrier (e.g. Kafka message attributes)
+const textMap = {}
+tracer.inject(span, TEXT_MAP, textMap)
+```
+
+## Manual extraction
+
+Use `tracer.extract()` to read trace context from a carrier. This returns a `SpanContext` that you can use as the `childOf` parent when creating a span.
+
+```typescript
+// Signature:
+// tracer.extract(format: string, carrier: any): SpanContext | null
+```
+
+```javascript
+const tracer = require('dd-trace')
+
+// In a custom server or message consumer that dd-trace does not automatically instrument:
+function handleMessage(message) {
+  const parentContext = tracer.extract('text_map', message.headers)
+
+  const span = tracer.startSpan('worker.process', {
+    childOf: parentContext,  // null is safe — startSpan handles it gracefully
+  })
+
+  try {
+    processMessage(message)
+    span.finish()
+  } catch (err) {
+    span.setTag('error', err)
+    span.finish()
+    throw err
+  }
+}
+```
+
+`tracer.extract()` returns `null` if no trace context is found in the carrier. `tracer.startSpan()` accepts `null` as `childOf` and creates a root span in that case.
+
+## Cross-service propagation example (HTTP)
+
+This example shows a complete producer/consumer pair: one service injects context into HTTP headers, and another extracts it.
+
+<Tabs>
+  <Tab title="Calling service (producer)">
+    ```javascript
+    const tracer = require('dd-trace').init({ service: 'frontend' })
+    const http = require('http')
+
+    async function getUserProfile(userId) {
+      return tracer.trace('http.client', {
+        resource: `GET /users/${userId}`,
+        type: 'http',
+      }, async (span) => {
+        const headers = {}
+
+        // Inject propagates traceId and spanId into headers
+        tracer.inject(span, 'http_headers', headers)
+
+        const response = await fetch(`http://user-service/users/${userId}`, { headers })
+        span.setTag('http.status_code', response.status)
+        return response.json()
+      })
+    }
+    ```
+
+    The outgoing request headers will include:
+
+    ```
+    x-datadog-trace-id: 7382910473628401
+    x-datadog-parent-id: 2938475610293847
+    x-datadog-sampling-priority: 1
+    traceparent: 00-0000000000000000668c2c47b2e11af1-28c4a2f5e0d8ecc7-01
+    tracestate: dd=s:1;p:28c4a2f5e0d8ecc7
+    ```
+  </Tab>
+  <Tab title="Receiving service (consumer)">
+    ```javascript
+    const tracer = require('dd-trace').init({ service: 'user-service' })
+    const express = require('express')
+    const app = express()
+
+    // Express is automatically instrumented — context is extracted from incoming
+    // headers automatically, so this span is already a child of the caller's span.
+    app.get('/users/:id', async (req, res) => {
+      const user = await db.findUser(req.params.id)
+      res.json(user)
+    })
+    ```
+
+    For non-HTTP transports where automatic instrumentation is not available, extract manually:
+
+    ```javascript
+    // Kafka consumer example
+    consumer.on('message', (message) => {
+      const parentContext = tracer.extract('text_map', message.headers)
+
+      tracer.trace('kafka.consume', {
+        childOf: parentContext,
+        resource: message.topic,
+        type: 'messaging',
+      }, (span) => {
+        handleMessage(message)
+      })
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Baggage API (experimental)
+
+Baggage is key-value data that propagates alongside the trace context, flowing through all downstream services. It is accessible to any service in the call chain.
+
+<Note>
+  The Baggage API is experimental. The interface may change in future versions.
+</Note>
+
+Baggage is stored in async-local storage (scoped to the current async context, not to a specific span) and is propagated automatically when the `baggage` format is enabled in `DD_TRACE_PROPAGATION_STYLE`.
+
+### Setting and reading baggage
+
+```javascript
+const tracer = require('dd-trace').init({
+  tracePropagationStyle: ['datadog', 'tracecontext', 'baggage'],
+})
+
+// Set a baggage item in the current context
+// Returns the new baggage map
+tracer.setBaggageItem('user.id', '123')
+tracer.setBaggageItem('tenant.id', 'acme-corp')
+
+// Read a specific baggage item from the current context
+const userId = tracer.getBaggageItem('user.id')  // '123'
+
+// Read all baggage items
+const allBaggage = tracer.getAllBaggageItems()  // { 'user.id': '123', 'tenant.id': 'acme-corp' }
+
+// Remove a specific item
+tracer.removeBaggageItem('user.id')
+
+// Clear all baggage
+tracer.removeAllBaggageItems()
+```
+
+### Baggage API signatures
+
+```typescript
+tracer.setBaggageItem(key: string, value: string): Record<string, string>
+tracer.getBaggageItem(key: string): string | undefined
+tracer.getAllBaggageItems(): Record<string, string>
+tracer.removeBaggageItem(key: string): Record<string, string>
+tracer.removeAllBaggageItems(): Record<string, string>
+```
+
+### Baggage vs. span tags
+
+<AccordionGroup>
+  <Accordion title="When should I use baggage instead of span tags?">
+    Use **span tags** when you want metadata attached to a specific span (visible in the trace view for that service's spans only).
+
+    Use **baggage** when you need metadata to flow through the entire call chain and be accessible in every downstream service — for example, a tenant ID or feature flag that all services need to read.
+
+    Note that baggage is transmitted in HTTP headers and adds overhead to every request. Keep baggage values small.
+  </Accordion>
+  <Accordion title="Is baggage available in all services automatically?">
+    Yes, as long as `baggage` is included in `DD_TRACE_PROPAGATION_STYLE` (or `tracePropagationStyle`) for both the sending and receiving services. The tracer extracts the `baggage` header on incoming requests and makes the items available via `tracer.getBaggageItem()` / `tracer.getAllBaggageItems()` in the same async context.
+  </Accordion>
+  <Accordion title="What are the size limits for baggage?">
+    By default, baggage is limited to 64 items and 8192 bytes total. Items exceeding these limits are dropped during injection. You can configure these limits in the tracer options.
+  </Accordion>
+</AccordionGroup>
+
+## Accessing trace and span IDs
+
+You can read the trace and span IDs from the active span's context. This is useful for correlating logs with traces:
+
+```javascript
+const span = tracer.scope().active()
+if (span) {
+  const ctx = span.context()
+  const traceId = ctx.toTraceId()   // '7382910473628401'
+  const spanId  = ctx.toSpanId()    // '2938475610293847'
+
+  logger.info('Processing request', { dd: { trace_id: traceId, span_id: spanId } })
+}
+```
+
+<Tip>
+  Enable `logInjection: true` in `tracer.init()` to have dd-trace automatically add trace and span IDs to your log output when using a supported logging library (pino, winston, bunyan).
+</Tip>

@@ -1,0 +1,279 @@
+---
+title: "OpenTelemetry integration"
+description: "Use the OpenTelemetry API with dd-trace as the backend, enabling W3C TraceContext propagation and OTel-compatible instrumentation libraries."
+keywords: ["opentelemetry", "otel", "TracerProvider", "W3C TraceContext", "tracecontext"]
+---
+
+dd-trace includes a built-in OpenTelemetry (OTel) API bridge. This lets you write instrumentation against the standard `@opentelemetry/api` package while using dd-trace as the tracing backend. Spans created through the OTel API appear in Datadog alongside spans created by dd-trace's own APIs and auto-instrumentation.
+
+## How it works
+
+The bridge implements the `TracerProvider`, `Tracer`, and `Span` interfaces from the OTel API spec. When you register dd-trace's `TracerProvider` as the global OTel provider, any OTel-compatible instrumentation library or application code that calls `@opentelemetry/api` will route spans through dd-trace.
+
+dd-trace maps OTel span attributes to Datadog tags and converts OTel span kinds and status codes to their Datadog equivalents. The W3C `traceparent`/`tracestate` headers are supported for context propagation.
+
+## Supported OTel API version
+
+<Note>
+dd-trace supports `@opentelemetry/api` versions `>=1.0.0 <1.10.0`. The OTel API package is a peer dependency — install it separately.
+</Note>
+
+```bash
+npm install @opentelemetry/api
+```
+
+## Setup
+
+<Steps>
+  <Step title="Initialize dd-trace">
+    Initialize dd-trace before importing anything else. The OTel bridge is available as `tracer.TracerProvider`.
+
+    <Tabs>
+      <Tab title="CommonJS">
+        ```javascript app.js
+        const tracer = require('dd-trace').init()
+        ```
+      </Tab>
+      <Tab title="ESM">
+        ```bash
+        node --import dd-trace/register app.mjs
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Register the TracerProvider">
+    Create and register dd-trace's `TracerProvider` as the global OTel provider. This sets both the global tracer provider and the W3C TraceContext propagator.
+
+    ```javascript
+    const tracer = require('dd-trace').init()
+    const { TracerProvider } = tracer
+
+    const provider = new TracerProvider()
+    provider.register()
+    ```
+  </Step>
+
+  <Step title="Use the OTel API">
+    With the provider registered, use `@opentelemetry/api` as you normally would. All spans are sent to Datadog via dd-trace.
+
+    ```javascript
+    const { trace, context, SpanKind } = require('@opentelemetry/api')
+
+    const otelTracer = trace.getTracer('my-service', '1.0.0')
+
+    async function handleRequest(req) {
+      const span = otelTracer.startSpan('handle.request', {
+        kind: SpanKind.SERVER,
+        attributes: {
+          'http.method': req.method,
+          'http.url': req.url,
+        },
+      })
+
+      try {
+        const result = await processRequest(req)
+        span.setStatus({ code: 1 }) // OK
+        return result
+      } catch (err) {
+        span.recordException(err)
+        span.setStatus({ code: 2, message: err.message }) // ERROR
+        throw err
+      } finally {
+        span.end()
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+## Using startActiveSpan
+
+`startActiveSpan` creates a span, makes it the active span in the OTel context, and passes it to the callback. This is the preferred API for most use cases because it handles context propagation automatically.
+
+```javascript
+const { trace, SpanKind } = require('@opentelemetry/api')
+
+const otelTracer = trace.getTracer('payments', '1.0.0')
+
+async function chargeCustomer(customerId, amount) {
+  return otelTracer.startActiveSpan(
+    'payment.charge',
+    {
+      kind: SpanKind.CLIENT,
+      attributes: {
+        'payment.customer_id': customerId,
+        'payment.amount': amount,
+      },
+    },
+    async (span) => {
+      try {
+        const result = await stripe.charges.create({ customer: customerId, amount })
+        span.setAttribute('payment.charge_id', result.id)
+        return result
+      } catch (err) {
+        span.recordException(err)
+        span.setStatus({ code: 2, message: err.message })
+        throw err
+      } finally {
+        span.end()
+      }
+    }
+  )
+}
+```
+
+## Context propagation
+
+### W3C TraceContext
+
+By default, `provider.register()` installs the W3C `traceparent`/`tracestate` propagator. This is interoperable with any OTel-instrumented service.
+
+You can also enable W3C TraceContext propagation without the OTel bridge by setting an environment variable:
+
+```bash
+DD_TRACE_PROPAGATION_STYLE=tracecontext node app.js
+```
+
+Or programmatically:
+
+```javascript
+const tracer = require('dd-trace').init({
+  tracePropagationStyle: ['tracecontext', 'datadog'],
+})
+```
+
+### Custom propagator
+
+Pass a custom OTel propagator when calling `provider.register()`:
+
+```javascript
+const { W3CBaggagePropagator, CompositePropagator } = require('@opentelemetry/core')
+
+provider.register({
+  propagator: new CompositePropagator({
+    propagators: [
+      new W3CTraceContextPropagator(),
+      new W3CBaggagePropagator(),
+    ],
+  }),
+})
+```
+
+## Interoperability with dd-trace spans
+
+Spans created through the OTel API and spans created through the dd-trace API exist in the same trace. You can nest them freely.
+
+```javascript
+const tracer = require('dd-trace')
+const { trace } = require('@opentelemetry/api')
+
+const otelTracer = trace.getTracer('my-service')
+
+// An OTel span is the active span here
+otelTracer.startActiveSpan('outer', async (outerSpan) => {
+  // A dd-trace span becomes the child
+  await tracer.trace('inner.operation', async (ddSpan) => {
+    ddSpan.setTag('custom.key', 'value')
+  })
+
+  outerSpan.end()
+})
+```
+
+## OTel instrumentation libraries
+
+OTel instrumentation packages (those using `@opentelemetry/instrumentation`) work with dd-trace's bridge. Install the OTel instrumentation and register it normally — spans will appear in Datadog.
+
+```javascript
+const tracer = require('dd-trace').init()
+const { TracerProvider } = tracer
+const { registerInstrumentations } = require('@opentelemetry/instrumentation')
+const { HttpInstrumentation } = require('@opentelemetry/instrumentation-http')
+
+const provider = new TracerProvider()
+provider.register()
+
+registerInstrumentations({
+  instrumentations: [
+    new HttpInstrumentation(),
+  ],
+})
+```
+
+<Warning>
+When using OTel instrumentation libraries alongside dd-trace's built-in plugins, disable the corresponding dd-trace plugin to avoid double-instrumentation.
+
+```javascript
+tracer.use('http', false) // disable dd-trace http plugin if using OTel HttpInstrumentation
+```
+</Warning>
+
+## TracerProvider API reference
+
+The `TracerProvider` is exposed as `tracer.TracerProvider`.
+
+```typescript
+const { TracerProvider } = tracer
+
+const provider = new TracerProvider(config?)
+```
+
+### Methods
+
+| Method | Description |
+|---|---|
+| `provider.register(config?)` | Registers the provider as the global OTel `TracerProvider` and installs the W3C TraceContext propagator. Pass `{ propagator }` to use a custom propagator. |
+| `provider.getTracer(name, version?, options?)` | Returns an OTel-compatible `Tracer` instance. |
+| `provider.addSpanProcessor(processor)` | Adds an OTel span processor (e.g., for custom export or sampling). |
+| `provider.getActiveSpanProcessor()` | Returns the current composite span processor. |
+| `provider.forceFlush()` | Forces pending spans to be exported. Returns a `Promise`. |
+| `provider.shutdown()` | Shuts down all processors. Returns a `Promise`. |
+
+## Full example
+
+```javascript
+'use strict'
+
+// 1. Initialize dd-trace first
+const tracer = require('dd-trace').init({
+  service: 'my-service',
+  env: 'production',
+  // Enable W3C TraceContext for interop with OTel services
+  tracePropagationStyle: ['tracecontext', 'datadog'],
+})
+
+// 2. Register the OTel TracerProvider
+const { TracerProvider } = tracer
+const provider = new TracerProvider()
+provider.register()
+
+// 3. Get an OTel tracer
+const { trace, SpanKind, SpanStatusCode } = require('@opentelemetry/api')
+const otelTracer = trace.getTracer('my-service', '1.0.0')
+
+// 4. Create spans using the OTel API
+async function getUserData(userId) {
+  return otelTracer.startActiveSpan(
+    'user.get',
+    {
+      kind: SpanKind.CLIENT,
+      attributes: { 'user.id': userId },
+    },
+    async (span) => {
+      try {
+        const user = await db.find(userId)
+        span.setAttribute('user.found', user != null)
+        span.setStatus({ code: SpanStatusCode.OK })
+        return user
+      } catch (err) {
+        span.recordException(err)
+        span.setStatus({ code: SpanStatusCode.ERROR, message: err.message })
+        throw err
+      } finally {
+        span.end()
+      }
+    }
+  )
+}
+```

@@ -1,0 +1,323 @@
+---
+title: "AI/ML integrations"
+description: "Automatic tracing for OpenAI, Anthropic, LangChain, LangGraph, AWS Bedrock, Vertex AI, and other AI providers."
+keywords: ["openai", "anthropic", "langchain", "langgraph", "aws bedrock", "vertexai", "llm observability", "AI", "ML"]
+---
+
+dd-trace automatically instruments AI and LLM provider SDKs. Traces capture model inputs, outputs, token usage, and latency — giving you full observability into your AI application's behavior.
+
+<Tip>
+  For deeper LLM observability including prompt/completion logging, session tracking, and LLM evaluation pipelines, enable [LLM Observability](/features/llm-observability) alongside APM tracing.
+</Tip>
+
+## LLM Observability (DD_LLMOBS)
+
+The AI/ML plugins feed directly into Datadog's LLM Observability product. To enable it, set the following environment variables alongside the APM tracer:
+
+```bash
+DD_LLMOBS_ENABLED=1 \
+DD_LLMOBS_ML_APP=my-ai-app \
+DD_API_KEY=<your-api-key> \
+node app.js
+```
+
+Or configure programmatically:
+
+```javascript
+const tracer = require('dd-trace').init()
+const { llmobs } = tracer
+
+llmobs.enable({
+  mlApp: 'my-ai-app',
+  apiKey: process.env.DD_API_KEY
+})
+```
+
+When LLM Observability is enabled, AI plugin spans are enriched with additional data including prompt contents, completion text, and token-level metrics.
+
+## Captured span attributes
+
+All AI/ML plugins capture a common set of attributes:
+
+| Tag | Description |
+|-----|-------------|
+| `openai.request.model` | Model name used for the request (e.g. `gpt-4o`) |
+| `openai.response.model` | Model name returned in the response (may differ from request) |
+| `openai.response.usage.prompt_tokens` | Number of prompt tokens consumed |
+| `openai.response.usage.completion_tokens` | Number of completion tokens generated |
+| `openai.response.usage.total_tokens` | Total tokens (prompt + completion) |
+| `openai.request.endpoint` | API endpoint path |
+| `openai.request.method` | HTTP method |
+| `span.type` | Always `openai` for OpenAI spans |
+
+## OpenAI
+
+Plugin name: `openai`  
+Package: [`openai`](https://www.npmjs.com/package/openai)
+
+The `openai` plugin instruments the OpenAI Node.js SDK. It covers all major API surfaces:
+
+- **Chat completions** — `chat.completions.create()`
+- **Text completions** — `completions.create()`
+- **Responses API** — `responses.create()`
+- **Embeddings** — `embeddings.create()`
+- **Images** — `images.generate()`, `images.edit()`, `images.createVariation()`
+- **Audio** — `audio.transcriptions.create()`, `audio.translations.create()`
+- **Fine-tuning** — `fine_tuning.jobs.*`
+- **Files** — `files.*`
+- **Models** — `models.*`
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('openai', {
+  service: 'my-openai'
+})
+
+const OpenAI = require('openai')
+const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
+
+// Chat completion — creates an openai.request span
+const response = await client.chat.completions.create({
+  model: 'gpt-4o',
+  messages: [
+    { role: 'system', content: 'You are a helpful assistant.' },
+    { role: 'user', content: 'What is the capital of France?' }
+  ]
+})
+
+// Embedding — also creates an openai.request span
+const embedding = await client.embeddings.create({
+  model: 'text-embedding-3-small',
+  input: 'The food was delicious'
+})
+```
+
+Streaming responses are fully supported — the plugin buffers streamed chunks and records the complete response in the span when the stream closes.
+
+<Note>
+  To enable OpenAI token usage metrics in DogStatsD, ensure the Datadog Agent has DogStatsD enabled. The plugin emits `openai.tokens.prompt`, `openai.tokens.completion`, and `openai.tokens.total` distribution metrics.
+</Note>
+
+## Anthropic
+
+Plugin name: `anthropic`  
+Package: [`@anthropic-ai/sdk`](https://www.npmjs.com/package/@anthropic-ai/sdk)
+
+The `anthropic` plugin instruments the Anthropic SDK's Messages API.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('anthropic', {
+  service: 'my-anthropic'
+})
+
+const Anthropic = require('@anthropic-ai/sdk')
+const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+
+const message = await client.messages.create({
+  model: 'claude-opus-4-5',
+  max_tokens: 1024,
+  messages: [{ role: 'user', content: 'Hello, Claude!' }]
+})
+```
+
+## LangChain
+
+Plugin name: `langchain`  
+Package: [`langchain`](https://www.npmjs.com/package/langchain) / [`@langchain/core`](https://www.npmjs.com/package/@langchain/core)
+
+The `langchain` plugin instruments LangChain chains, retrievers, and LLM calls. Each node in a chain produces its own span, giving you a full trace of the reasoning pipeline.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('langchain', {
+  service: 'my-langchain'
+})
+
+const { ChatOpenAI } = require('@langchain/openai')
+const { HumanMessage } = require('@langchain/core/messages')
+
+const model = new ChatOpenAI({ model: 'gpt-4o' })
+const response = await model.invoke([
+  new HumanMessage('Translate "hello" to French.')
+])
+```
+
+Instrumented operations include:
+
+- LLM calls (via any provider supported by LangChain)
+- Chain invocations (`chain.invoke()`, `chain.stream()`)
+- Retriever queries
+- Tool calls within agents
+
+## LangGraph
+
+Plugin name: `langgraph`  
+Package: [`@langchain/langgraph`](https://www.npmjs.com/package/@langchain/langgraph)
+
+The `langgraph` plugin instruments LangGraph workflow graphs. Each graph node execution produces a span, allowing you to trace the full path through a stateful agent workflow.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('langgraph', {
+  service: 'my-langgraph'
+})
+
+const { StateGraph } = require('@langchain/langgraph')
+const { Annotation } = require('@langchain/langgraph')
+
+const StateAnnotation = Annotation.Root({
+  messages: Annotation({ reducer: (x, y) => x.concat(y) })
+})
+
+const graph = new StateGraph(StateAnnotation)
+  .addNode('agent', async (state) => ({ messages: [] }))
+  .addEdge('__start__', 'agent')
+  .addEdge('agent', '__end__')
+  .compile()
+
+const result = await graph.invoke({ messages: [] })
+```
+
+## AWS SDK (Bedrock, SageMaker)
+
+Plugin name: `aws-sdk`  
+Package: [`@aws-sdk/client-bedrock-runtime`](https://www.npmjs.com/package/@aws-sdk/client-bedrock-runtime) and others
+
+The `aws-sdk` plugin instruments the AWS SDK v3 (and legacy v2). For AI workloads this includes:
+
+- **Amazon Bedrock Runtime** — `InvokeModel`, `InvokeModelWithResponseStream`
+- **Amazon SageMaker Runtime** — `InvokeEndpoint`
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('aws-sdk', {
+  service: 'my-aws',
+
+  // Enable DSM propagation for SQS/Kinesis/SNS batch sends
+  batchPropagationEnabled: false,
+
+  // Add custom tags from the response
+  hooks: {
+    request: (span, response) => {
+      span.setTag('aws.request_id', response?.requestId)
+    }
+  }
+})
+
+const { BedrockRuntimeClient, InvokeModelCommand } = require('@aws-sdk/client-bedrock-runtime')
+
+const client = new BedrockRuntimeClient({ region: 'us-east-1' })
+
+const response = await client.send(new InvokeModelCommand({
+  modelId: 'anthropic.claude-3-5-sonnet-20241022-v2:0',
+  contentType: 'application/json',
+  accept: 'application/json',
+  body: JSON.stringify({
+    anthropic_version: 'bedrock-2023-05-31',
+    max_tokens: 1024,
+    messages: [{ role: 'user', content: 'Hello!' }]
+  })
+}))
+```
+
+Additional `aws-sdk`-specific options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `batchPropagationEnabled` | `boolean` | `false` | Inject trace context into all messages in SQS/Kinesis/SNS batch sends. |
+| `hooks.request` | `(span, response) => void` | — | Hook called just before the AWS span finishes. |
+
+You can also enable or disable individual AWS services:
+
+```javascript
+tracer.use('aws-sdk', {
+  // Disable tracing for S3 only
+  s3: false,
+
+  // Configure SQS consumer/producer independently
+  sqs: {
+    producer: true,
+    consumer: false
+  }
+})
+```
+
+## Google Cloud Vertex AI
+
+Plugin name: `google-cloud-vertexai`  
+Package: [`@google-cloud/vertexai`](https://www.npmjs.com/package/@google-cloud/vertexai)
+
+The `google-cloud-vertexai` plugin instruments the Google Cloud Vertex AI SDK for Node.js, covering generative model predictions.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('google-cloud-vertexai', {
+  service: 'my-vertexai'
+})
+
+const { VertexAI } = require('@google-cloud/vertexai')
+
+const vertexai = new VertexAI({
+  project: process.env.GOOGLE_CLOUD_PROJECT,
+  location: 'us-central1'
+})
+
+const model = vertexai.getGenerativeModel({ model: 'gemini-2.0-flash' })
+
+const result = await model.generateContent({
+  contents: [{ role: 'user', parts: [{ text: 'What is 2 + 2?' }] }]
+})
+```
+
+## Google GenAI
+
+Plugin name: `google-genai`  
+Package: [`@google/genai`](https://www.npmjs.com/package/@google/genai)
+
+The `google-genai` plugin instruments the Google GenAI unified SDK (covering both Gemini Developer API and Vertex AI).
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('google-genai', {
+  service: 'my-google-genai'
+})
+
+const { GoogleGenAI } = require('@google/genai')
+const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_API_KEY })
+
+const response = await ai.models.generateContent({
+  model: 'gemini-2.0-flash',
+  contents: 'Explain how AI works in simple terms'
+})
+```
+
+## Vercel AI SDK
+
+Plugin name: `ai`  
+Package: [`ai`](https://www.npmjs.com/package/ai) (Vercel AI SDK)
+
+The `ai` plugin instruments the Vercel AI SDK, which provides a unified interface for calling multiple AI providers.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('ai', {
+  service: 'my-vercel-ai'
+})
+
+const { generateText } = require('ai')
+const { openai } = require('@ai-sdk/openai')
+
+const { text } = await generateText({
+  model: openai('gpt-4o'),
+  prompt: 'Write a haiku about observability.'
+})
+```

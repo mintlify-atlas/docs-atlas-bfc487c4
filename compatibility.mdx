@@ -1,0 +1,217 @@
+---
+title: 'Compatibility'
+description: 'Supported Node.js versions, runtimes, and the complete list of automatically instrumented libraries.'
+keywords: ['dd-trace', 'nodejs', 'compatibility', 'supported', 'integrations', 'plugins']
+---
+
+## Node.js version support
+
+| dd-trace version | Minimum Node.js | Status      | Initial release | End of life   |
+| :---:            | :---:           | :---:       | :---:           | :---:         |
+| v5               | 18              | **Current** | 2024-01-11      | Unknown       |
+| v4               | 16              | EOL         | 2023-05-12      | 2025-01-11    |
+| v3               | 14              | EOL         | 2022-08-15      | 2024-05-15    |
+| v2               | 12              | EOL         | 2022-01-28      | 2023-08-15    |
+
+`dd-trace` follows the Node.js LTS lifecycle. When a Node.js version reaches end-of-life, the next major release of `dd-trace` drops support for it. The previous release line continues to receive updates for approximately one year before entering EOL itself.
+
+<Warning>
+  Only `v5` is actively maintained. Earlier release lines no longer receive bug fixes or security patches.
+</Warning>
+
+## Runtime support
+
+### Node.js
+
+All Node.js LTS releases >= 18 are supported by `dd-trace` v5.
+
+### Bun
+
+Bun support is **experimental**. Basic tracing may work, but not all plugins are tested against Bun and behavior may differ from Node.js.
+
+## ESM support
+
+ESM (ES modules using `import`/`export`) requires an additional command-line flag:
+
+```bash
+node --import dd-trace/initialize.mjs your-app.mjs
+```
+
+This replaces the CommonJS `require('./tracer')` pattern and ensures the tracer hooks are installed before any application modules are loaded.
+
+<Note>
+  Some automatic instrumentation plugins may have limited or no ESM support. Check individual plugin documentation if you encounter issues.
+</Note>
+
+## TypeScript support
+
+TypeScript declarations are bundled with the `dd-trace` package. No additional `@types/dd-trace` package is needed.
+
+```typescript
+import tracer from 'dd-trace'
+
+tracer.init({
+  service: 'my-service',
+  env: 'production',
+})
+
+// All tracer methods are fully typed.
+tracer.trace('operation.name', (span) => {
+  span.setTag('key', 'value')
+})
+```
+
+For `NodeNext` module resolution with `esModuleInterop: false`:
+
+```typescript
+import { tracer } from 'dd-trace'
+```
+
+## Supported integrations
+
+All integrations are enabled by default when `dd-trace` is initialized. You can disable or configure individual plugins using `tracer.use()`:
+
+```javascript
+require('dd-trace').init()
+
+// Disable a specific plugin
+tracer.use('express', false)
+
+// Configure a plugin
+tracer.use('pg', {
+  service: 'my-postgres',
+})
+```
+
+### Web frameworks
+
+| Plugin | Package |
+| --- | --- |
+| `connect` | `connect` |
+| `express` | `express` |
+| `fastify` | `fastify` |
+| `hapi` | `@hapi/hapi` |
+| `hono` | `hono` |
+| `koa` | `koa` |
+| `microgateway-core` | `@edgemicro/core` |
+| `moleculer` | `moleculer` |
+| `next` | `next` |
+| `restify` | `restify` |
+| `router` | `router` |
+
+### HTTP clients
+
+| Plugin | Package |
+| --- | --- |
+| `axios` | `axios` |
+| `fetch` | `node-fetch`, native `fetch` |
+| `http` | Node.js built-in `http` / `https` |
+| `http2` | Node.js built-in `http2` |
+| `undici` | `undici` |
+
+### Databases
+
+| Plugin | Package |
+| --- | --- |
+| `aerospike` | `aerospike` |
+| `cassandra-driver` | `cassandra-driver` |
+| `couchbase` | `couchbase` |
+| `elasticsearch` | `elasticsearch`, `@elastic/elasticsearch` |
+| `ioredis` | `ioredis` |
+| `iovalkey` | `iovalkey` |
+| `knex` | `knex` |
+| `mariadb` | `mariadb` |
+| `memcached` | `memcached` |
+| `mongodb-core` | `mongodb-core`, `mongodb` |
+| `mongoose` | `mongoose` |
+| `mysql` | `mysql` |
+| `mysql2` | `mysql2` |
+| `oracledb` | `oracledb` |
+| `opensearch` | `@opensearch-project/opensearch` |
+| `pg` | `pg` |
+| `prisma` | `@prisma/client` |
+| `redis` | `redis` |
+| `sequelize` | `sequelize` |
+| `tedious` | `tedious` |
+
+### Message queues
+
+| Plugin | Package |
+| --- | --- |
+| `amqp10` | `amqp10` |
+| `amqplib` | `amqplib` |
+| `aws-sdk` | `aws-sdk`, `@aws-sdk/client-*` (SQS, SNS, Kinesis, etc.) |
+| `azure-event-hubs` | `@azure/event-hubs` |
+| `azure-service-bus` | `@azure/service-bus` |
+| `bullmq` | `bullmq` |
+| `confluentinc-kafka-javascript` | `@confluentinc/kafka-javascript` |
+| `google-cloud-pubsub` | `@google-cloud/pubsub` |
+| `kafkajs` | `kafkajs` |
+| `rhea` | `rhea` |
+
+### Cloud providers
+
+| Plugin | Package |
+| --- | --- |
+| `aws-sdk` | `aws-sdk`, `@aws-sdk/client-*` |
+| `azure-durable-functions` | `durable-functions` |
+| `azure-functions` | Azure Functions runtime |
+
+### AI / LLM
+
+| Plugin | Package | Notes |
+| --- | --- | --- |
+| `anthropic` | `@anthropic-ai/sdk` | LLM Observability |
+| `google-cloud-vertexai` | `@google-cloud/vertexai` | LLM Observability |
+| `google-genai` | `@google/generative-ai` | LLM Observability |
+| `langchain` | `langchain`, `@langchain/core` | LLM Observability |
+| `langgraph` | `@langchain/langgraph` | LLM Observability |
+| `openai` | `openai` | LLM Observability |
+
+### GraphQL
+
+| Plugin | Package |
+| --- | --- |
+| `apollo` | `apollo-server`, `@apollo/server` |
+| `graphql` | `graphql` |
+
+### gRPC
+
+| Plugin | Package |
+| --- | --- |
+| `grpc` | `@grpc/grpc-js`, `grpc` |
+
+### Logging
+
+| Plugin | Package |
+| --- | --- |
+| `bunyan` | `bunyan` |
+| `pino` | `pino` |
+| `winston` | `winston` |
+
+### Testing frameworks
+
+| Plugin | Package |
+| --- | --- |
+| `cucumber` | `@cucumber/cucumber` |
+| `cypress` | `cypress` |
+| `jest` | `jest` |
+| `mocha` | `mocha` |
+| `playwright` | `@playwright/test` |
+| `selenium` | `selenium-webdriver` |
+| `vitest` | `vitest` |
+
+### Other
+
+| Plugin | Package | Description |
+| --- | --- | --- |
+| `avsc` | `avsc` | Avro serialization |
+| `child_process` | Node.js built-in `child_process` | Command injection detection |
+| `dns` | Node.js built-in `dns` | DNS lookups |
+| `generic-pool` | `generic-pool` | Connection pool tracing |
+| `handlebars` | `handlebars` | Template injection detection |
+| `ldapjs` | `ldapjs` | LDAP injection detection |
+| `net` | Node.js built-in `net` | TCP connections |
+| `protobufjs` | `protobufjs` | Protobuf serialization |
+| `sharedb` | `sharedb` | Real-time collaborative editing |
+| `ws` | `ws` | WebSocket connections |

@@ -1,0 +1,202 @@
+---
+title: "Application Security Management"
+description: "Detect and block application-layer attacks at runtime using Datadog Application Security Management (AppSec)."
+keywords: ["appsec", "waf", "rasp", "application security", "owasp", "blocking", "dd-trace"]
+---
+
+Application Security Management (AppSec) instruments your running application to detect and optionally block OWASP Top 10 attacks—SQL injection, XSS, command injection, path traversal, and more—without a separate proxy or network appliance.
+
+## How it works
+
+<CardGroup cols={2}>
+  <Card title="WAF" icon="shield">
+    The Web Application Firewall inspects incoming HTTP requests against a set of rules and blocks requests that match known attack patterns.
+  </Card>
+  <Card title="RASP" icon="lock">
+    Runtime Application Self-Protection intercepts dangerous operations (SQL queries, shell commands, file access) at the point of execution and blocks injection attacks even when the WAF does not catch the original input.
+  </Card>
+  <Card title="API security" icon="code">
+    Collects API schema information from observed traffic so Datadog can identify undocumented endpoints and data type mismatches.
+  </Card>
+  <Card title="User tracking" icon="user">
+    Associates authenticated user identities with traces and security events, enabling user-based blocking and visibility into account takeover attempts.
+  </Card>
+</CardGroup>
+
+## Enable AppSec
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_APPSEC_ENABLED=true node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      appsec: true,
+    })
+    ```
+
+    Or pass an options object:
+
+    ```javascript
+    const tracer = require('dd-trace').init({
+      appsec: {
+        enabled: true,
+        rateLimit: 100,
+        wafTimeout: 5000,
+      },
+    })
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  AppSec must be initialized before any other modules are loaded. Place `tracer.init()` at the top of your application entry point.
+</Warning>
+
+## Configuration reference
+
+### Core options
+
+<ParamField path="appsec.enabled" type="boolean" default="false">
+  Enable AppSec. Environment variable: `DD_APPSEC_ENABLED`.
+</ParamField>
+
+<ParamField path="appsec.rules" type="string">
+  Path to a custom WAF rules JSON file. When not set, the default ruleset bundled with dd-trace is used. Environment variable: `DD_APPSEC_RULES`.
+</ParamField>
+
+<ParamField path="appsec.rateLimit" type="number" default="100">
+  Maximum number of attack traces sampled per second. Environment variable: `DD_APPSEC_TRACE_RATE_LIMIT`.
+</ParamField>
+
+<ParamField path="appsec.wafTimeout" type="number" default="5000">
+  Maximum time in microseconds the WAF is allowed to run synchronously per request. Environment variable: `DD_APPSEC_WAF_TIMEOUT`.
+</ParamField>
+
+<ParamField path="appsec.obfuscatorKeyRegex" type="string">
+  Regex applied to parameter keys. Matching keys are redacted in attack reports. Environment variable: `DD_APPSEC_OBFUSCATION_PARAMETER_KEY_REGEXP`.
+</ParamField>
+
+<ParamField path="appsec.obfuscatorValueRegex" type="string">
+  Regex applied to parameter values. Matching values are redacted in attack reports. Environment variable: `DD_APPSEC_OBFUSCATION_PARAMETER_VALUE_REGEXP`.
+</ParamField>
+
+### RASP
+
+<ParamField path="appsec.rasp.enabled" type="boolean" default="false">
+  Enable Runtime Application Self-Protection. RASP blocks injection attacks at the point of execution. Environment variable: `DD_APPSEC_RASP_ENABLED`.
+</ParamField>
+
+```javascript
+const tracer = require('dd-trace').init({
+  appsec: {
+    enabled: true,
+    rasp: {
+      enabled: true,
+    },
+  },
+})
+```
+
+### Blocking response templates
+
+When AppSec blocks a request it sends a default HTML or JSON response. You can replace these with custom templates:
+
+<ParamField path="appsec.blockedTemplateHtml" type="string">
+  Path to a custom HTML file used for blocked HTML requests. Environment variable: `DD_APPSEC_HTTP_BLOCKED_TEMPLATE_HTML`.
+</ParamField>
+
+<ParamField path="appsec.blockedTemplateJson" type="string">
+  Path to a custom JSON file used for blocked JSON requests. Environment variable: `DD_APPSEC_HTTP_BLOCKED_TEMPLATE_JSON`.
+</ParamField>
+
+<ParamField path="appsec.blockedTemplateGraphql" type="string">
+  Path to a custom JSON file used for blocked GraphQL requests. Environment variable: `DD_APPSEC_GRAPHQL_BLOCKED_TEMPLATE_JSON`.
+</ParamField>
+
+### API security
+
+<ParamField path="appsec.apiSecurity.enabled" type="boolean" default="true">
+  Collect API schema data from observed traffic. Environment variable: `DD_API_SECURITY_ENABLED`.
+</ParamField>
+
+<ParamField path="appsec.apiSecurity.endpointCollectionEnabled" type="boolean" default="true">
+  Enable per-endpoint schema collection. Environment variable: `DD_API_SECURITY_ENDPOINT_COLLECTION_ENABLED`.
+</ParamField>
+
+### Stack trace reporting
+
+<ParamField path="appsec.stackTrace.enabled" type="boolean" default="true">
+  Include stack traces in security event reports. Environment variable: `DD_APPSEC_STACK_TRACE_ENABLED`.
+</ParamField>
+
+<ParamField path="appsec.stackTrace.maxStackTraces" type="number" default="2">
+  Maximum number of stack traces reported per request. Environment variable: `DD_APPSEC_MAX_STACK_TRACES`.
+</ParamField>
+
+<ParamField path="appsec.stackTrace.maxDepth" type="number" default="32">
+  Maximum depth of each reported stack trace. Environment variable: `DD_APPSEC_MAX_STACK_TRACE_DEPTH`.
+</ParamField>
+
+## User tracking
+
+Associate an authenticated user with the current trace so AppSec can apply user-based blocking rules and surface identity information alongside attack events.
+
+### Identify the current user
+
+```javascript
+tracer.setUser({
+  id: 'usr-123',          // required
+  email: 'alice@example.com',
+  name: 'Alice',
+  role: 'admin',
+})
+```
+
+### Track login events
+
+Use `tracer.appsec.eventTrackingV2` to record login outcomes:
+
+```javascript
+// Successful login
+tracer.appsec.eventTrackingV2.trackUserLoginSuccess(
+  'alice@example.com',   // login identifier
+  { id: 'usr-123' },     // User object (or userId string)
+  { source: 'web' }      // optional metadata
+)
+
+// Failed login
+tracer.appsec.eventTrackingV2.trackUserLoginFailure(
+  'alice@example.com',   // login identifier
+  true,                  // whether the user exists
+  { source: 'web' }      // optional metadata
+)
+```
+
+### Track custom events
+
+```javascript
+tracer.appsec.trackCustomEvent('password_reset', {
+  userId: 'usr-123',
+})
+```
+
+### Check if a user is blocked
+
+```javascript
+if (tracer.appsec.isUserBlocked({ id: userId })) {
+  tracer.appsec.blockRequest(req, res)
+  return
+}
+```
+
+### Automated user event tracking mode
+
+Control how user IDs and logins are collected automatically:
+
+<ParamField path="appsec.eventTracking.mode" type="string" default="identification">
+  One of `identification` (collect as-is), `anonymous` (hash before collecting), or `disabled`. Environment variable: `DD_APPSEC_AUTO_USER_INSTRUMENTATION_MODE`.
+</ParamField>

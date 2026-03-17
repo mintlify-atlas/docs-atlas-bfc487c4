@@ -1,0 +1,160 @@
+---
+title: "Serverless and Lambda"
+description: "Using dd-trace on AWS Lambda and Azure Functions for serverless APM instrumentation."
+keywords: ["lambda", "serverless", "aws", "azure", "functions", "cold start"]
+---
+
+`dd-trace` provides core APM instrumentation for serverless runtimes. This guide covers AWS Lambda and Azure Functions.
+
+## AWS Lambda
+
+### The datadog-lambda-js package
+
+For full Lambda observability — including custom metrics, enhanced Lambda metrics, and distributed tracing across Lambda invocations — use the [datadog-lambda-js](https://github.com/DataDog/datadog-lambda-js) package. That package depends on `dd-trace` internally and adds Lambda-specific functionality on top.
+
+If you are looking to instrument a Lambda function for APM tracing only (without Lambda-specific metrics), `dd-trace` can be used directly.
+
+<Note>
+For issues specific to Lambda integrations such as metrics or the Lambda extension, open an issue in the [datadog-lambda-js](https://github.com/DataDog/datadog-lambda-js) repository. For core instrumentation issues that also occur outside Lambda, use the [dd-trace-js](https://github.com/DataDog/dd-trace-js) repository.
+</Note>
+
+### How dd-trace instruments Lambda
+
+The Lambda plugin hooks into the Lambda runtime invocation lifecycle. When the tracer is initialized, it registers a hook that wraps each Lambda handler invocation with a span.
+
+The plugin:
+- Creates a root span for each invocation
+- Monitors the remaining execution time using `context.getRemainingTimeInMillis()`
+- Publishes to a timeout channel (`apm:aws:lambda:timeout`) when the function is about to time out, allowing spans to be flushed before termination
+- Flushes and finishes spans after the handler resolves
+
+### Initialization
+
+Initialize `dd-trace` before your handler is loaded. The standard pattern uses `init.js`:
+
+```javascript handler.js
+// Must be the first require in the file
+require('dd-trace/init')
+
+exports.handler = async (event, context) => {
+  // Your Lambda handler
+  return { statusCode: 200, body: 'OK' }
+}
+```
+
+`dd-trace/init` calls `tracer.init()` with defaults and activates the Lambda plugin automatically.
+
+### Environment variables for Lambda
+
+Configure the tracer using environment variables set on your Lambda function:
+
+| Variable | Description | Default |
+|---|---|---|
+| `DD_SERVICE` | Service name for this function | Function name |
+| `DD_ENV` | Environment tag | — |
+| `DD_VERSION` | Version tag | — |
+| `DD_TRACE_ENABLED` | Enable or disable tracing | `true` |
+| `DD_APM_FLUSH_DEADLINE_MILLISECONDS` | Milliseconds before timeout to flush spans | `100` |
+| `DD_TRACE_AGENT_URL` | URL of the Datadog Agent or Lambda extension | `http://127.0.0.1:8126` |
+| `DD_TRACE_DISABLED_INSTRUMENTATIONS` | Comma-separated list of plugins to disable | — |
+
+### Cold starts
+
+Lambda cold starts occur when a new execution environment is initialized. The tracer initialization adds a small overhead to cold starts. To minimize this:
+
+- Use `dd-trace/init` rather than calling `tracer.init()` with many options, as the default configuration path is optimized.
+- Avoid requiring large numbers of plugins you don't use. Disable unused plugins:
+
+  ```javascript
+  require('dd-trace').init({
+    plugins: false, // disable all auto-instrumentation
+  })
+  // Then explicitly enable only what you need:
+  const tracer = require('dd-trace')
+  tracer.use('http', true)
+  ```
+
+### Timeout handling
+
+The Lambda plugin uses the `context.getRemainingTimeInMillis()` API to detect when the function is close to its timeout limit. When the remaining time falls below `DD_APM_FLUSH_DEADLINE_MILLISECONDS` (default: 100ms), the plugin:
+
+1. Tags the active span with an impending timeout error
+2. Kills any unfinished spans
+3. Finishes the root span so traces are not lost
+
+You can increase this deadline if your flush operations take longer than 100ms:
+
+```bash
+DD_APM_FLUSH_DEADLINE_MILLISECONDS=250
+```
+
+### Agent connectivity on Lambda
+
+The Datadog Agent cannot run as a sidecar on Lambda. Options for sending traces:
+
+- **Datadog Lambda Extension**: Run the [Datadog Lambda Extension](https://docs.datadoghq.com/serverless/libraries_integrations/extension/) as a Lambda layer. The extension runs alongside your function and forwards traces to Datadog.
+- **datadog-lambda-js forwarder**: Use the Datadog Forwarder to send traces via CloudWatch Logs.
+
+Set the agent URL to the Lambda extension endpoint:
+
+```bash
+DD_TRACE_AGENT_URL=http://127.0.0.1:8126
+```
+
+This is the default, so no change is needed if you are using the Lambda extension.
+
+### Disabling the Lambda plugin
+
+To disable Lambda-specific instrumentation while keeping other plugins active, add `lambda` to the disabled instrumentations list:
+
+```bash
+DD_TRACE_DISABLED_INSTRUMENTATIONS=lambda
+```
+
+---
+
+## Azure Functions
+
+`dd-trace` includes an `azure-functions` plugin that instruments Azure Functions v4 (the Node.js programming model).
+
+### Supported trigger types
+
+| Trigger | Span type |
+|---|---|
+| HTTP (`http`, `get`, `post`, `put`, `patch`, `delete`) | Server span with inferred proxy span |
+| Service Bus queue/topic | Messaging consumer span |
+| Event Hubs | Messaging consumer span |
+
+### Setup
+
+Initialize `dd-trace` before your Azure Functions app registers any functions:
+
+```javascript src/index.js
+require('dd-trace/init')
+
+const { app } = require('@azure/functions')
+
+app.http('myFunction', {
+  methods: ['GET', 'POST'],
+  authLevel: 'anonymous',
+  handler: async (request, context) => {
+    return { body: 'Hello!' }
+  },
+})
+```
+
+### Span tags
+
+The plugin sets these tags on each invocation span:
+
+| Tag | Description |
+|---|---|
+| `aas.function.name` | The registered function name |
+| `aas.function.trigger` | Trigger type: `Http`, `ServiceBus`, or `EventHubs` |
+| `span.type` | Always `serverless` |
+
+For HTTP triggers, additional tags from the `web` plugin are also applied (method, URL, status code).
+
+### Distributed tracing with messaging triggers
+
+For Service Bus and Event Hubs triggers, the plugin extracts span context from message properties and creates span links, enabling distributed traces that cross service boundaries.

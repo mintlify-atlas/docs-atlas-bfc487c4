@@ -1,0 +1,287 @@
+---
+title: "Messaging integrations"
+description: "Automatic tracing for Kafka, RabbitMQ, BullMQ, Google Pub/Sub, Azure Service Bus, and other messaging systems."
+keywords: ["kafka", "rabbitmq", "amqp", "bullmq", "pubsub", "messaging", "DSM", "data streams"]
+---
+
+dd-trace automatically instruments messaging producers and consumers. Trace context is propagated through message headers so that the full publish-to-consume lifecycle appears as a single distributed trace.
+
+## Producer and consumer spans
+
+Messaging plugins create two types of spans:
+
+- **Producer spans** — created when a message is published. Tagged with the destination topic/queue.
+- **Consumer spans** — created when a message is received. Linked to the producer span as a child (when context propagation is supported).
+
+Common span tags:
+
+| Tag | Description |
+|-----|-------------|
+| `messaging.system` | Messaging system name (e.g. `kafka`, `rabbitmq`) |
+| `messaging.destination.name` | Topic, queue, or exchange name |
+| `span.type` | `worker` for consumers, varies for producers |
+| `component` | Plugin name |
+
+## Data Streams Monitoring (DSM)
+
+Datadog Data Streams Monitoring (DSM) provides end-to-end visibility into message pipeline latency and consumer lag. Enable it with `dsmEnabled`:
+
+```javascript
+const tracer = require('dd-trace').init({
+  dsmEnabled: true
+})
+```
+
+Or via environment variable:
+
+```bash
+DD_DATA_STREAMS_ENABLED=true node app.js
+```
+
+When DSM is enabled, messaging plugins (kafkajs, amqplib, etc.) automatically inject and extract pathway context headers from messages to track end-to-end latency.
+
+<Note>
+  DSM requires the Datadog Agent version 7.34+ and is available on most Kafka-based and AMQP-based integrations.
+</Note>
+
+## KafkaJS
+
+Plugin name: `kafkajs`  
+Package: [`kafkajs`](https://www.npmjs.com/package/kafkajs)
+
+The `kafkajs` plugin instruments producers and consumers. Trace context is injected into message headers on produce and extracted on consume.
+
+```javascript
+const tracer = require('dd-trace').init({
+  dsmEnabled: true // Enable Data Streams Monitoring
+})
+
+tracer.use('kafkajs', {
+  service: 'my-kafka'
+})
+
+const { Kafka } = require('kafkajs')
+const kafka = new Kafka({ clientId: 'my-app', brokers: ['localhost:9092'] })
+
+// Producer
+const producer = kafka.producer()
+await producer.connect()
+await producer.send({
+  topic: 'my-topic',
+  messages: [{ key: 'key1', value: 'hello' }]
+})
+
+// Consumer
+const consumer = kafka.consumer({ groupId: 'my-group' })
+await consumer.connect()
+await consumer.subscribe({ topic: 'my-topic' })
+await consumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    // Span is automatically created here
+    console.log(message.value.toString())
+  }
+})
+```
+
+Span tags produced by the `kafkajs` plugin:
+
+| Tag | Description |
+|-----|-------------|
+| `kafka.topic` | Topic name |
+| `kafka.cluster_id` | Kafka cluster ID (when available) |
+| `kafka.batch_size` | Number of messages in the batch (producer) |
+| `kafka.partition` | Partition number (consumer) |
+| `kafka.message.offset` | Message offset (consumer) |
+| `messaging.kafka.bootstrap.servers` | Bootstrap server addresses |
+
+## Confluent Kafka JavaScript
+
+Plugin name: `confluentinc-kafka-javascript`  
+Package: [`@confluentinc/kafka-javascript`](https://www.npmjs.com/package/@confluentinc/kafka-javascript)
+
+The `confluentinc-kafka-javascript` plugin instruments the official Confluent Kafka client for JavaScript with the same automatic producer/consumer tracing as the `kafkajs` plugin.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('confluentinc-kafka-javascript', {
+  service: 'my-confluent-kafka'
+})
+
+const { Kafka } = require('@confluentinc/kafka-javascript').KafkaJS
+const kafka = new Kafka({ kafkaJS: { brokers: ['localhost:9092'] } })
+```
+
+## amqplib (RabbitMQ)
+
+Plugin name: `amqplib`  
+Package: [`amqplib`](https://www.npmjs.com/package/amqplib)
+
+The `amqplib` plugin instruments AMQP 0-9-1 producers and consumers (RabbitMQ).
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('amqplib', {
+  service: 'my-rabbitmq'
+})
+
+const amqplib = require('amqplib')
+
+// Producer
+const connection = await amqplib.connect('amqp://localhost')
+const channel = await connection.createChannel()
+await channel.assertQueue('my-queue')
+channel.sendToQueue('my-queue', Buffer.from('hello'))
+
+// Consumer
+await channel.consume('my-queue', (msg) => {
+  console.log(msg.content.toString())
+  channel.ack(msg)
+})
+```
+
+## amqp10
+
+Plugin name: `amqp10`  
+Package: [`amqp10`](https://www.npmjs.com/package/amqp10)
+
+The `amqp10` plugin instruments AMQP 1.0 clients.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('amqp10', {
+  service: 'my-amqp10'
+})
+
+const AMQPClient = require('amqp10').Client
+const client = new AMQPClient()
+await client.connect('amqp://localhost')
+```
+
+## Rhea (AMQP 1.0)
+
+Plugin name: `rhea`  
+Package: [`rhea`](https://www.npmjs.com/package/rhea)
+
+The `rhea` plugin instruments the `rhea` AMQP 1.0 library used for Azure Service Bus and other AMQP 1.0 brokers.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('rhea', {
+  service: 'my-amqp'
+})
+
+const rhea = require('rhea')
+const container = rhea.create_container()
+```
+
+## BullMQ
+
+Plugin name: `bullmq`  
+Package: [`bullmq`](https://www.npmjs.com/package/bullmq)
+
+The `bullmq` plugin instruments BullMQ job queues backed by Redis. It creates spans for job producers (adding jobs) and consumers (processing jobs).
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('bullmq', {
+  service: 'my-bullmq'
+})
+
+const { Queue, Worker } = require('bullmq')
+
+// Producer
+const queue = new Queue('emails', { connection: { host: 'localhost', port: 6379 } })
+await queue.add('sendWelcome', { userId: 123 })
+
+// Consumer
+const worker = new Worker('emails', async (job) => {
+  console.log(`Processing job ${job.id}: ${job.name}`)
+}, { connection: { host: 'localhost', port: 6379 } })
+```
+
+## Google Cloud Pub/Sub
+
+Plugin name: `google-cloud-pubsub`  
+Package: [`@google-cloud/pubsub`](https://www.npmjs.com/package/@google-cloud/pubsub)
+
+The `google-cloud-pubsub` plugin instruments Google Cloud Pub/Sub publishers and subscribers.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('google-cloud-pubsub', {
+  service: 'my-pubsub'
+})
+
+const { PubSub } = require('@google-cloud/pubsub')
+const pubsub = new PubSub()
+
+// Publisher
+const topic = pubsub.topic('my-topic')
+await topic.publishMessage({ data: Buffer.from('hello') })
+
+// Subscriber
+const subscription = pubsub.subscription('my-subscription')
+subscription.on('message', (message) => {
+  console.log(message.data.toString())
+  message.ack()
+})
+```
+
+## Azure Service Bus
+
+Plugin name: `azure-service-bus`  
+Package: [`@azure/service-bus`](https://www.npmjs.com/package/@azure/service-bus)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('azure-service-bus', {
+  service: 'my-service-bus'
+})
+
+const { ServiceBusClient } = require('@azure/service-bus')
+const client = new ServiceBusClient(process.env.SERVICEBUS_CONNECTION_STRING)
+
+// Sender
+const sender = client.createSender('my-queue')
+await sender.sendMessages({ body: 'hello' })
+
+// Receiver
+const receiver = client.createReceiver('my-queue')
+receiver.subscribe({
+  processMessage: async (message) => {
+    console.log(message.body)
+  },
+  processError: async (err) => console.error(err)
+})
+```
+
+## Azure Event Hubs
+
+Plugin name: `azure-event-hubs`  
+Package: [`@azure/event-hubs`](https://www.npmjs.com/package/@azure/event-hubs)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('azure-event-hubs', {
+  service: 'my-event-hubs'
+})
+
+const { EventHubProducerClient, EventHubConsumerClient } = require('@azure/event-hubs')
+
+// Producer
+const producer = new EventHubProducerClient(
+  process.env.EVENTHUBS_CONNECTION_STRING,
+  'my-hub'
+)
+const batch = await producer.createBatch()
+batch.tryAdd({ body: 'hello' })
+await producer.sendBatch(batch)
+```

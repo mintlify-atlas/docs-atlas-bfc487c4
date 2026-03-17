@@ -1,0 +1,159 @@
+---
+title: 'Introduction'
+description: 'dd-trace is the Datadog APM tracing library for Node.js. It captures performance data from your application and sends it to the Datadog Agent for analysis.'
+keywords: ['dd-trace', 'nodejs', 'apm', 'tracing', 'datadog', 'introduction']
+---
+
+`dd-trace` is an npm package that you install in your Node.js application to capture APM (Application Performance Monitoring) data. The library automatically instruments popular frameworks and libraries, and provides a manual API for custom instrumentation.
+
+## How it works
+
+Data flows from your application through three components:
+
+```mermaid
+flowchart LR
+    A[Your Application\n+ dd-trace] -->|traces & metrics| B[Datadog Agent]
+    B -->|aggregated data| C[Datadog]
+```
+
+1. **dd-trace** instruments your application and collects trace data, metrics, and logs.
+2. **Datadog Agent** runs as a separate process (locally or in a sidecar) and receives data from `dd-trace` over a local socket or HTTP.
+3. **Datadog** stores and visualizes the data, enabling dashboards, alerts, and analysis.
+
+<Note>
+  The Datadog Agent must be running and reachable from your application. By default, `dd-trace` sends data to `127.0.0.1:8126`.
+</Note>
+
+## Key capabilities
+
+<Columns cols={2}>
+  <Card title="Automatic instrumentation" icon="wand-magic-sparkles" href="/quickstart">
+    Instruments over 100 libraries automatically, including Express, Fastify, PostgreSQL, Redis, Kafka, and more — with no code changes required.
+  </Card>
+  <Card title="Manual instrumentation" icon="code" href="/quickstart#manual-instrumentation">
+    Create custom spans with `tracer.trace()` and `tracer.wrap()` to instrument any code path.
+  </Card>
+  <Card title="Profiling" icon="chart-line">
+    Continuous profiling captures CPU, memory, and wall-clock data without requiring code changes. Enable with `DD_PROFILING_ENABLED=true`.
+  </Card>
+  <Card title="Application Security (AppSec)" icon="shield-halved">
+    Runtime application self-protection (RASP) and IAST detect and block attacks in production. Enable with `DD_APPSEC_ENABLED=true`.
+  </Card>
+  <Card title="LLM Observability" icon="robot" href="/compatibility#ai-ml">
+    Traces calls to OpenAI, Anthropic, LangChain, and other AI providers through the `tracer.llmobs` SDK.
+  </Card>
+  <Card title="Data Streams Monitoring" icon="timeline">
+    Tracks end-to-end latency and throughput across Kafka, RabbitMQ, and other message pipelines via `tracer.dataStreamsCheckpointer`.
+  </Card>
+</Columns>
+
+## Requirements
+
+| dd-trace version | Node.js requirement | Status     |
+| :---:            | :---:               | :---:      |
+| v5 (current)     | >= 18               | Maintained |
+| v4               | >= 16               | EOL        |
+| v3               | >= 14               | EOL        |
+| v2               | >= 12               | EOL        |
+
+<Warning>
+  Only `v5` is actively maintained. Older release lines no longer receive updates or security patches.
+</Warning>
+
+## Installation
+
+<CodeGroup>
+
+```bash npm
+npm install dd-trace
+```
+
+```bash yarn
+yarn add dd-trace
+```
+
+```bash pnpm
+pnpm add dd-trace
+```
+
+</CodeGroup>
+
+## Basic initialization
+
+The tracer **must** be initialized before any other imports. It patches modules at load time, so if you import other libraries first, they will not be instrumented.
+
+```javascript tracer.js
+'use strict'
+
+// Initialize dd-trace BEFORE importing any other module.
+const tracer = require('dd-trace').init({
+  service: 'my-service',
+  env: 'production',
+  version: '1.0.0',
+})
+
+module.exports = tracer
+```
+
+Then require this file as the very first thing in your application entrypoint:
+
+```javascript server.js
+require('./tracer') // must be first
+
+const express = require('express')
+const app = express()
+// ...
+```
+
+### Environment variables
+
+Alternatively, configure the tracer entirely through environment variables:
+
+```bash
+DD_SERVICE=my-service \
+DD_ENV=production \
+DD_VERSION=1.0.0 \
+node server.js
+```
+
+When environment variables are used, you only need to call `.init()` with no arguments:
+
+```javascript server.js
+require('dd-trace').init()
+
+// rest of your application...
+```
+
+### ESM applications
+
+For ES module applications, use the `--import` flag instead of `require`:
+
+```bash
+node --import dd-trace/initialize.mjs server.mjs
+```
+
+See the [Quickstart](/quickstart) for a complete step-by-step setup guide.
+
+## TypeScript support
+
+`dd-trace` ships TypeScript declarations in the package. No additional `@types` package is needed.
+
+```typescript
+import tracer from 'dd-trace'
+
+tracer.init({
+  service: 'my-service',
+  env: 'production',
+})
+```
+
+## Next steps
+
+<Columns cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Step-by-step guide to instrument your first Node.js application.
+  </Card>
+  <Card title="Compatibility" icon="list-check" href="/compatibility">
+    Supported Node.js versions, runtimes, and the full list of instrumented libraries.
+  </Card>
+</Columns>

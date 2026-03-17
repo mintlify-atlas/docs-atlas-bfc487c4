@@ -1,0 +1,500 @@
+---
+title: "Database integrations"
+description: "Automatic tracing for PostgreSQL, MySQL, MongoDB, Redis, Elasticsearch, Cassandra, and other databases."
+keywords: ["postgres", "mysql", "mongodb", "redis", "elasticsearch", "cassandra", "database", "tracing", "DBM"]
+---
+
+dd-trace automatically instruments database clients to create spans for queries, commands, and operations. Sensitive data in queries is obfuscated by default.
+
+## Span tags
+
+Database spans are tagged with relevant metadata. The exact tags depend on the database type:
+
+| Tag | Description |
+|-----|-------------|
+| `db.type` | Database type (`postgres`, `mysql`, `redis`, etc.) |
+| `db.name` | Database name |
+| `db.user` | Username used for the connection |
+| `out.host` | Hostname of the database server |
+| `out.port` | Port of the database server |
+| `span.type` | Always `sql` for relational databases |
+| `resource.name` | The SQL query or command (obfuscated) |
+
+## SQL query obfuscation
+
+By default, all literal values in SQL queries are replaced with `?` before they appear in spans and the Datadog UI. This prevents sensitive data from leaking into your traces.
+
+For example, the query:
+```sql
+SELECT * FROM users WHERE email = 'user@example.com' AND id = 42
+```
+appears in Datadog as:
+```sql
+SELECT * FROM users WHERE email = ? AND id = ?
+```
+
+## Database Monitoring (DBM) integration
+
+Datadog Database Monitoring (DBM) provides query-level metrics and execution plans from your database hosts. You can correlate those database-side metrics with your APM traces by enabling DBM propagation.
+
+Configure `dbmPropagationMode` at the tracer level or per plugin:
+
+```javascript
+// Enable DBM propagation globally
+const tracer = require('dd-trace').init({
+  dbmPropagationMode: 'full'
+})
+
+// Or configure per plugin
+tracer.use('pg', {
+  dbmPropagationMode: 'full'
+})
+```
+
+| Mode | Description |
+|------|-------------|
+| `'disabled'` | No DBM propagation. Default. |
+| `'service'` | Injects a service tag comment into SQL queries so DBM can link to the service. |
+| `'full'` | Injects both service and trace context into SQL queries for full trace-to-DBM correlation. |
+
+<Note>
+  `full` mode modifies the SQL query string by appending a comment. This can affect query plan caching in some databases. Test in a non-production environment first.
+</Note>
+
+## PostgreSQL
+
+Plugin name: `pg`  
+Package: [`pg`](https://www.npmjs.com/package/pg)
+
+The `pg` plugin instruments the `pg` (node-postgres) client for all query types including parameterized queries and prepared statements.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('pg', {
+  // Override service name (can also be a function for dynamic names)
+  service: (params) => `pg-${params.database}`,
+
+  // Enable full DBM correlation
+  dbmPropagationMode: 'full',
+
+  // Whether to append (true) or prepend (false) the DBM comment
+  appendComment: true
+})
+
+const { Pool } = require('pg')
+const pool = new Pool({ connectionString: process.env.DATABASE_URL })
+
+const result = await pool.query('SELECT * FROM users WHERE id = $1', [userId])
+```
+
+Additional `pg`-specific options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `service` | `string \| (params) => string` | — | Service name or function returning a service name based on connection params. |
+| `dbmPropagationMode` | `'disabled' \| 'service' \| 'full'` | global setting | DBM propagation mode for this plugin. |
+| `appendComment` | `boolean` | `true` | Append the DBM SQL comment (vs. prepend). |
+
+## MySQL
+
+Plugin name: `mysql`  
+Package: [`mysql`](https://www.npmjs.com/package/mysql)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('mysql', {
+  service: (params) => `mysql-${params.database}`
+})
+
+const mysql = require('mysql')
+const connection = mysql.createConnection({
+  host: 'localhost',
+  user: 'root',
+  database: 'mydb'
+})
+
+connection.query('SELECT * FROM orders WHERE status = ?', ['pending'], (err, results) => {
+  // ...
+})
+```
+
+## MySQL2
+
+Plugin name: `mysql2`  
+Package: [`mysql2`](https://www.npmjs.com/package/mysql2)
+
+The `mysql2` plugin is identical in behavior to `mysql`.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('mysql2', {
+  service: 'my-mysql'
+})
+
+const mysql2 = require('mysql2/promise')
+const connection = await mysql2.createConnection({
+  host: 'localhost',
+  user: 'root',
+  database: 'mydb'
+})
+
+const [rows] = await connection.execute('SELECT * FROM products WHERE id = ?', [id])
+```
+
+## MariaDB
+
+Plugin name: `mariadb`  
+Package: [`mariadb`](https://www.npmjs.com/package/mariadb)
+
+The `mariadb` plugin shares the same interface as `mysql`.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('mariadb', {
+  service: 'my-mariadb'
+})
+
+const mariadb = require('mariadb')
+const pool = mariadb.createPool({ host: 'localhost', database: 'mydb' })
+const conn = await pool.getConnection()
+const rows = await conn.query('SELECT 1')
+```
+
+## MongoDB
+
+Plugin name: `mongodb-core`  
+Package: [`mongodb`](https://www.npmjs.com/package/mongodb) (driver)
+
+The `mongodb-core` plugin instruments the MongoDB Node.js driver at the core level. It captures all database operations including find, insert, update, delete, and aggregate.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('mongodb-core', {
+  service: 'my-mongo',
+
+  // Include query contents in the resource name
+  queryInResourceName: false,
+
+  // Whether to trace MongoDB heartbeat operations
+  heartbeatEnabled: false
+})
+
+const { MongoClient } = require('mongodb')
+const client = new MongoClient(process.env.MONGO_URL)
+await client.connect()
+
+const users = client.db('mydb').collection('users')
+const user = await users.findOne({ _id: userId })
+```
+
+Additional `mongodb-core`-specific options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `heartbeatEnabled` | `boolean` | `true` | Whether to trace MongoDB heartbeat (server monitoring) operations. |
+| `queryInResourceName` | `boolean` | — | Include the query document in the span resource name. |
+
+## Mongoose
+
+Plugin name: `mongoose`  
+Package: [`mongoose`](https://www.npmjs.com/package/mongoose)
+
+The `mongoose` plugin instruments Mongoose ORM operations. It works in conjunction with the `mongodb-core` plugin.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('mongoose', {
+  service: 'my-mongoose'
+})
+
+const mongoose = require('mongoose')
+await mongoose.connect(process.env.MONGO_URL)
+
+const User = mongoose.model('User', new mongoose.Schema({ name: String }))
+const users = await User.find({ name: 'Alice' })
+```
+
+## Redis
+
+Plugin name: `redis`  
+Package: [`redis`](https://www.npmjs.com/package/redis)
+
+The `redis` plugin instruments all Redis commands. You can filter which commands are traced.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('redis', {
+  service: 'my-redis',
+
+  // Only trace specific commands
+  allowlist: ['get', 'set', 'del'],
+
+  // Or block specific commands from being traced
+  blocklist: ['ping']
+})
+
+const { createClient } = require('redis')
+const client = createClient({ url: process.env.REDIS_URL })
+await client.connect()
+
+const value = await client.get('my-key')
+```
+
+Additional `redis`-specific options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `allowlist` | `string \| RegExp \| Function \| Array` | `/^.*$/` | Commands to instrument. |
+| `blocklist` | `string \| RegExp \| Function \| Array` | `[]` | Commands to skip. |
+| `filter` | `(command: string) => boolean` | — | Custom filter function. Takes precedence over `allowlist`/`blocklist`. |
+
+## ioredis
+
+Plugin name: `ioredis`  
+Package: [`ioredis`](https://www.npmjs.com/package/ioredis)
+
+The `ioredis` plugin is identical in behavior to `redis` and supports the same filtering options.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('ioredis', {
+  service: 'my-redis',
+  splitByInstance: true,  // use connection name as part of service name
+  blocklist: ['ping']
+})
+
+const Redis = require('ioredis')
+const redis = new Redis(process.env.REDIS_URL)
+
+const value = await redis.get('my-key')
+```
+
+Additional `ioredis`-specific options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `splitByInstance` | `boolean` | `false` | Use the Redis connection name as part of the service name. |
+| `allowlist` | `string \| RegExp \| Function \| Array` | `/^.*$/` | Commands to instrument. |
+| `blocklist` | `string \| RegExp \| Function \| Array` | `[]` | Commands to skip. |
+| `filter` | `(command: string) => boolean` | — | Custom filter function. Takes precedence over `allowlist`/`blocklist`. |
+
+## Elasticsearch
+
+Plugin name: `elasticsearch`  
+Package: [`@elastic/elasticsearch`](https://www.npmjs.com/package/@elastic/elasticsearch)
+
+The `elasticsearch` plugin instruments all Elasticsearch client operations.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('elasticsearch', {
+  service: 'my-elasticsearch',
+  hooks: {
+    query: (span, params) => {
+      span.setTag('es.index', params.path?.split('/')[1])
+    }
+  }
+})
+
+const { Client } = require('@elastic/elasticsearch')
+const client = new Client({ node: 'http://localhost:9200' })
+
+const result = await client.search({
+  index: 'my-index',
+  query: { match: { title: 'hello' } }
+})
+```
+
+Additional `elasticsearch`-specific options:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `hooks.query` | `(span, params) => void` | Hook called just before the query span finishes. `params` contains the request path, method, and body. |
+
+## OpenSearch
+
+Plugin name: `opensearch`  
+Package: [`@opensearch-project/opensearch`](https://www.npmjs.com/package/@opensearch-project/opensearch)
+
+The `opensearch` plugin has the same interface as `elasticsearch`.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('opensearch', {
+  service: 'my-opensearch'
+})
+
+const { Client } = require('@opensearch-project/opensearch')
+const client = new Client({ node: 'http://localhost:9200' })
+```
+
+## Cassandra
+
+Plugin name: `cassandra-driver`  
+Package: [`cassandra-driver`](https://www.npmjs.com/package/cassandra-driver)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('cassandra-driver', {
+  service: 'my-cassandra'
+})
+
+const cassandra = require('cassandra-driver')
+const client = new cassandra.Client({ contactPoints: ['localhost'] })
+await client.connect()
+
+const result = await client.execute('SELECT * FROM users WHERE id = ?', [userId])
+```
+
+## Couchbase
+
+Plugin name: `couchbase`  
+Package: [`couchbase`](https://www.npmjs.com/package/couchbase)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('couchbase', {
+  service: 'my-couchbase'
+})
+
+const couchbase = require('couchbase')
+const cluster = await couchbase.connect('couchbase://localhost', {
+  username: 'admin',
+  password: 'password'
+})
+const bucket = cluster.bucket('my-bucket')
+```
+
+## OracleDB
+
+Plugin name: `oracledb`  
+Package: [`oracledb`](https://www.npmjs.com/package/oracledb)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('oracledb', {
+  // Service name can be a function of the connection params
+  service: (params) => `oracle-${params.connectString}`
+})
+
+const oracledb = require('oracledb')
+const connection = await oracledb.getConnection({
+  user: 'hr',
+  password: process.env.ORACLE_PW,
+  connectString: 'localhost/orcl'
+})
+
+const result = await connection.execute('SELECT * FROM employees WHERE id = :id', [empId])
+```
+
+## Prisma
+
+Plugin name: `prisma`  
+Package: [`@prisma/client`](https://www.npmjs.com/package/@prisma/client)
+
+The `prisma` plugin traces Prisma ORM queries at both the client and engine layers.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('prisma', {
+  service: 'my-prisma',
+
+  // Configure client and engine tracing independently
+  client: true,
+  engine: true
+})
+
+const { PrismaClient } = require('@prisma/client')
+const prisma = new PrismaClient()
+
+const users = await prisma.user.findMany({
+  where: { email: { contains: '@example.com' } }
+})
+```
+
+## Tedious (SQL Server)
+
+Plugin name: `tedious`  
+Package: [`tedious`](https://www.npmjs.com/package/tedious)
+
+The `tedious` plugin instruments Microsoft SQL Server connections via the `tedious` driver.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('tedious', {
+  service: 'my-sqlserver'
+})
+
+const { Connection, Request } = require('tedious')
+
+const connection = new Connection({
+  server: 'localhost',
+  authentication: { type: 'default', options: { userName: 'sa', password: process.env.SQL_PW } },
+  options: { database: 'mydb', trustServerCertificate: true }
+})
+
+connection.connect(() => {
+  const request = new Request('SELECT * FROM Users WHERE Id = @id', (err) => {
+    connection.close()
+  })
+  request.addParameter('id', require('tedious').TYPES.Int, userId)
+  connection.execSql(request)
+})
+```
+
+## Knex
+
+Plugin name: `knex`  
+Package: [`knex`](https://www.npmjs.com/package/knex)
+
+The `knex` plugin patches the Knex query builder to propagate async context. Tracing of actual database operations is handled by the underlying database driver plugin (`pg`, `mysql2`, etc.).
+
+```javascript
+const tracer = require('dd-trace').init()
+
+// Enable both knex and the underlying driver
+tracer.use('knex', { enabled: true })
+tracer.use('pg', { service: 'my-db' })
+
+const knex = require('knex')({
+  client: 'pg',
+  connection: process.env.DATABASE_URL
+})
+
+const users = await knex('users').where({ active: true }).select('*')
+```
+
+## Memcached
+
+Plugin name: `memcached`  
+Package: [`memcached`](https://www.npmjs.com/package/memcached)
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('memcached', {
+  service: 'my-memcached'
+})
+
+const Memcached = require('memcached')
+const client = new Memcached('localhost:11211')
+
+client.get('my-key', (err, data) => {
+  // ...
+})
+```

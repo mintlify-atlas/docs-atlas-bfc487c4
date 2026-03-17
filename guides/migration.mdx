@@ -1,0 +1,337 @@
+---
+title: "Migration guide"
+description: "Breaking changes and migration steps for each major version of dd-trace."
+keywords: ["migration", "upgrade", "breaking changes", "v5", "v4", "v3", "v2"]
+---
+
+This guide describes breaking changes introduced in each major version of `dd-trace` and the steps needed to migrate.
+
+If you have questions or run into issues while migrating, contact [Datadog support](https://www.datadoghq.com/support/) or open an issue on [GitHub](https://github.com/DataDog/dd-trace-js/issues).
+
+## Node.js version requirements
+
+| dd-trace version | Minimum Node.js | Status |
+|---|---|---|
+| v5 | 18.0.0 | Current |
+| v4 | 16.0.0 | EOL |
+| v3 | 14.0.0 | EOL |
+| v2 | 12.0.0 | EOL |
+| v1 | 12.0.0 | EOL |
+
+Always upgrade to a supported Node.js LTS version before upgrading `dd-trace`.
+
+---
+
+## Migrating from v4 to v5
+
+<Steps>
+  <Step title="Upgrade Node.js to 18 or later">
+    Node.js 16 reached end-of-life in September 2023. `dd-trace` v5 requires Node.js 18.0.0 or later.
+
+    ```bash
+    node --version  # must be >= 18.0.0
+    ```
+  </Step>
+  <Step title="Install dd-trace v5">
+    ```bash
+    npm install dd-trace@latest
+    # or
+    yarn add dd-trace@latest
+    ```
+  </Step>
+  <Step title="Update TypeScript declarations for tracer.trace()">
+    The TypeScript declaration for `tracer.trace<T>()` was updated in v5. The callback function now requires the span argument — it is no longer optional.
+
+    <Warning>
+    If you have TypeScript code that calls `tracer.trace(name, fn)` where `fn` does not accept a span parameter, you will get a type error after upgrading.
+    </Warning>
+
+    Update any callbacks that do not accept a span:
+
+    ```typescript
+    // v4 — compiled but was technically incorrect
+    tracer.trace('my.operation', () => {
+      doWork()
+    })
+
+    // v5 — span parameter is now required in the type signature
+    tracer.trace('my.operation', (span) => {
+      doWork()
+    })
+    ```
+
+    The runtime behavior is unchanged — if you do not use the span, it is safe to ignore it at runtime. The change is a type-level enforcement only.
+  </Step>
+</Steps>
+
+---
+
+## Migrating from v3 to v4
+
+<Steps>
+  <Step title="Upgrade Node.js to 16 or later">
+    Node.js 14 reached end-of-life in April 2023. `dd-trace` v4 requires Node.js 16.0.0 or later.
+  </Step>
+  <Step title="Install dd-trace v4">
+    ```bash
+    npm install dd-trace@4
+    ```
+  </Step>
+  <Step title="Remove uses of the orphanable option">
+    <Warning>
+    The `orphanable` span option was removed in v4.
+    </Warning>
+
+    This option had no valid use case in manual instrumentation. To create an orphan span (a span with no parent), pass `childOf: null`:
+
+    ```javascript
+    // v3
+    tracer.trace('my.span', { orphanable: true }, (span) => { ... })
+
+    // v4
+    tracer.trace('my.span', { childOf: null }, (span) => { ... })
+    ```
+  </Step>
+  <Step title="Migrate Jest CI Visibility instrumentation">
+    <Warning>
+    Support for `jest-jasmine2` was removed in v4. The `dd-trace/ci/jest/env` `testEnvironment` entry point is also no longer supported.
+    </Warning>
+
+    Switch to `jest-circus` (the Jest default since Jest 27) and use the `NODE_OPTIONS` approach:
+
+    ```bash
+    # v3 approach (no longer works in v4)
+    # jest.config.js: testEnvironment: 'dd-trace/ci/jest/env'
+
+    # v4 approach
+    NODE_OPTIONS='-r dd-trace/ci/init' yarn jest
+    ```
+  </Step>
+  <Step title="Update Next.js version">
+    <Warning>
+    `dd-trace` v4 supports only Next.js 10.2 and later. Older Next.js versions are no longer instrumented.
+    </Warning>
+  </Step>
+</Steps>
+
+---
+
+## Migrating from v2 to v3
+
+<Steps>
+  <Step title="Upgrade Node.js to 14 or later">
+    Node.js 12 reached end-of-life in April 2022. `dd-trace` v3 requires Node.js 14.0.0 or later.
+  </Step>
+  <Step title="Install dd-trace v3">
+    ```bash
+    npm install dd-trace@3
+    ```
+  </Step>
+  <Step title="Review HTTP query string behavior">
+    <Warning>
+    HTTP query strings are now included in the `http.url` span tag by default.
+    </Warning>
+
+    If your query strings contain sensitive data, configure the obfuscation regex:
+
+    ```bash
+    # Redact everything after '?' in URLs
+    DD_TRACE_OBFUSCATION_QUERY_STRING_REGEXP=.*
+    ```
+
+    The default obfuscator masks common patterns like API keys, but custom patterns may require this override.
+  </Step>
+  <Step title="Update APM monitors for HTTP operation name change">
+    <Warning>
+    The HTTP integration changed operation names in v3.
+    </Warning>
+
+    | Span type | v2 name | v3 name |
+    |---|---|---|
+    | Incoming HTTP request | `http.request` | `web.request` |
+    | Outgoing HTTP request | `http.request` | `http.request` (unchanged) |
+
+    Update any APM monitors, dashboards, or alerts that query on `http.request` for *incoming* requests to use `web.request` instead.
+
+    Note: When using a web framework like Express, the operation name is already overridden (e.g., `express.request`), so this change has no practical effect for those setups.
+  </Step>
+  <Step title="Update APM monitors for gRPC operation name change">
+    <Warning>
+    The gRPC integration changed operation names in v3.
+    </Warning>
+
+    | Span type | v2 name | v3 name |
+    |---|---|---|
+    | gRPC server | `grpc.request` | `grpc.server` |
+    | gRPC client | `grpc.request` | `grpc.client` |
+
+    Update monitors and alerts accordingly.
+  </Step>
+  <Step title="Remove fs integration usage">
+    <Warning>
+    The `fs` (filesystem) integration was removed in v3.
+    </Warning>
+
+    If you had the `fs` plugin enabled or configured, remove those references:
+
+    ```javascript
+    // Remove this — fs plugin no longer exists
+    tracer.use('fs', { ... })
+    ```
+  </Step>
+  <Step title="Update scope binding for promises and event emitters">
+    <Warning>
+    Binding promises and event emitters via `tracer.scope().bind()` is no longer supported in v3.
+    </Warning>
+
+    Replace promise binding:
+
+    ```javascript
+    // v2
+    tracer.scope().bind(promise)
+
+    // v3 — bind the then handler directly
+    promise.then(tracer.scope().bind(handler))
+    ```
+
+    Replace event emitter binding:
+
+    ```javascript
+    // v2
+    tracer.scope().bind(emitter)
+
+    // v3 — wrap the emit call, or bind individual listeners
+    tracer.scope().activate(span, () => {
+      emitter.emit('event')
+    })
+
+    // or bind a listener directly
+    emitter.on('event', tracer.scope().bind(listener, span))
+    ```
+  </Step>
+  <Step title="Remove deprecated API calls">
+    <Warning>
+    The following APIs were removed in v3:
+    </Warning>
+
+    - `tracer.currentSpan()` — use `tracer.scope().active()` instead
+    - `tracer.bindEmitter()` — use `tracer.scope().bind()` with a listener function instead
+  </Step>
+  <Step title="Update CI Visibility entry points">
+    <Warning>
+    CI Visibility plugin entry points changed in v3.
+    </Warning>
+
+    <AccordionGroup>
+      <Accordion title="Cypress">
+        ```javascript
+        // v2
+        // cypress.config.js: require('dd-trace/cypress/plugin')
+        // cypress/support/e2e.js: require('dd-trace/cypress/support')
+
+        // v3
+        // cypress.config.js: require('dd-trace/ci/cypress/plugin')
+        // cypress/support/e2e.js: require('dd-trace/ci/cypress/support')
+        ```
+      </Accordion>
+      <Accordion title="Jest">
+        ```bash
+        # v2
+        # jest.config.js: testEnvironment: 'dd-trace/ci/jest/env'
+
+        # v3
+        NODE_OPTIONS='-r dd-trace/ci/init' yarn jest
+        ```
+      </Accordion>
+      <Accordion title="Mocha">
+        ```bash
+        # v2
+        # mocha --require dd-trace/ci/init
+
+        # v3
+        NODE_OPTIONS='-r dd-trace/ci/init' yarn mocha
+        ```
+      </Accordion>
+      <Accordion title="Cucumber">
+        ```bash
+        # v2
+        # cucumber-js --require-module dd-trace/ci/init
+
+        # v3
+        NODE_OPTIONS='-r dd-trace/ci/init' npx cucumber-js
+        ```
+      </Accordion>
+    </AccordionGroup>
+  </Step>
+</Steps>
+
+---
+
+## Migrating from v1 to v2
+
+<Steps>
+  <Step title="Install dd-trace v2">
+    ```bash
+    npm install dd-trace@2
+    ```
+  </Step>
+  <Step title="Move programmatic config options to environment variables">
+    <Warning>
+    The `enabled` and `debug` options can no longer be set programmatically in v2. Use environment variables instead.
+    </Warning>
+
+    ```javascript
+    // v1
+    tracer.init({ enabled: false, debug: true })
+
+    // v2 — use environment variables
+    // DD_TRACE_ENABLED=false
+    // DD_TRACE_DEBUG=true
+    ```
+
+    The `scope` option was also removed entirely and has no replacement.
+  </Step>
+  <Step title="Remove tracer.scopeManager() calls">
+    <Warning>
+    `tracer.scopeManager()` was removed in v2.
+    </Warning>
+
+    Replace with `tracer.scope()`:
+
+    ```javascript
+    // v1
+    tracer.scopeManager().active()
+
+    // v2
+    tracer.scope().active()
+    ```
+  </Step>
+  <Step title="Update nested object tag usage">
+    <Warning>
+    In v2, only top-level properties of an object are added as tags. Nested objects are no longer flattened recursively.
+    </Warning>
+
+    ```javascript
+    const obj = {
+      a: 'foo',
+      b: { c: 'bar' },
+    }
+
+    // v1 — added test.a and test.b.c
+    span.setTag('test', obj)
+
+    // v2 — adds only test.a; to include nested values, set them separately
+    span.setTag('test', obj)       // adds test.a
+    span.setTag('test.b', obj.b)   // adds test.b.c
+    ```
+
+    Arrays are no longer supported as tag values and must be converted to strings manually.
+  </Step>
+  <Step title="Review outgoing request filtering">
+    <Warning>
+    Outgoing request filtering (the `blocklist` and `allowlist` options on the `http` integration) was removed in v2.
+    </Warning>
+
+    Only incoming request filtering is supported. Remove any `blocklist` or `allowlist` configuration from the `http` plugin.
+  </Step>
+</Steps>

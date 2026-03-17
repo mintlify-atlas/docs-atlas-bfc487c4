@@ -1,0 +1,285 @@
+---
+title: "Web frameworks"
+description: "Automatic tracing for Express, Fastify, Koa, Hapi, Next.js, Hono, Restify, and Connect."
+keywords: ["express", "fastify", "koa", "hapi", "next.js", "hono", "restify", "connect", "web framework", "tracing"]
+---
+
+dd-trace automatically instruments HTTP servers built with popular Node.js web frameworks. Each incoming request produces a root span that captures the HTTP method, route, status code, and other metadata.
+
+## Span tags
+
+All web framework plugins produce spans with the following tags:
+
+| Tag | Description |
+|-----|-------------|
+| `http.method` | HTTP method (e.g. `GET`, `POST`) |
+| `http.url` | Request URL |
+| `http.status_code` | Response status code |
+| `resource.name` | Route pattern (e.g. `GET /users/:id`) |
+| `span.type` | Always `web` |
+| `component` | Framework name (e.g. `express`) |
+
+## Common options
+
+All web framework plugins extend the `HttpServer` interface and support these options in addition to the [common plugin options](/integrations/overview#common-plugin-options):
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `headers` | `string[]` | `[]` | Request headers to capture as span tags. |
+| `validateStatus` | `(code: number) => boolean` | `code => code < 500` | Function to determine if a status code is an error. |
+| `middleware` | `boolean` | `true` | Whether to create child spans for individual middleware functions. |
+| `queryStringObfuscation` | `boolean \| string \| RegExp` | — | Obfuscate query string values in `http.url`. Pass `true` to scrub all values, or a regex to match specific values. |
+| `allowlist` | `string \| RegExp \| Function \| Array` | `/^.*$/` | Paths to instrument. |
+| `blocklist` | `string \| RegExp \| Function \| Array` | `[]` | Paths to skip. |
+| `hooks.request` | `(span, req, res) => void` | — | Hook called just before the request span finishes. Use it to add custom tags. |
+
+## Express
+
+Plugin name: `express`  
+Package: [`express`](https://www.npmjs.com/package/express)
+
+The Express plugin instruments incoming HTTP requests and creates child spans for each middleware and route handler in the chain.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('express', {
+  // Override the service name for Express spans
+  service: 'my-web-api',
+
+  // Capture specific request headers as span tags
+  headers: ['x-request-id', 'x-user-id'],
+
+  // Treat 4xx responses as errors (default only flags 5xx)
+  validateStatus: code => code < 400,
+
+  // Disable middleware span creation
+  middleware: false,
+
+  // Add custom tags just before the span finishes
+  hooks: {
+    request: (span, req, res) => {
+      span.setTag('user.id', req.user?.id)
+    }
+  }
+})
+
+const express = require('express')
+const app = express()
+
+app.get('/users/:id', (req, res) => {
+  res.json({ id: req.params.id })
+})
+
+app.listen(3000)
+```
+
+<Note>
+  Initialize `dd-trace` before requiring `express`. The tracer must be loaded first to patch the module.
+</Note>
+
+The resource name is set to the matched route pattern, for example `GET /users/:id`. If no route is matched (e.g. a 404), the resource name falls back to `GET`.
+
+## Fastify
+
+Plugin name: `fastify`  
+Package: [`fastify`](https://www.npmjs.com/package/fastify)
+
+The Fastify plugin works identically to the Express plugin. It instruments the request lifecycle and creates spans per route.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('fastify', {
+  service: 'my-fastify-api',
+  headers: ['x-request-id'],
+  hooks: {
+    request: (span, req, res) => {
+      span.setTag('tenant.id', req.headers['x-tenant-id'])
+    }
+  }
+})
+
+const Fastify = require('fastify')
+const app = Fastify()
+
+app.get('/items/:id', async (request, reply) => {
+  return { id: request.params.id }
+})
+
+app.listen({ port: 3000 })
+```
+
+## Koa
+
+Plugin name: `koa`  
+Package: [`koa`](https://www.npmjs.com/package/koa)
+
+The Koa plugin instruments the middleware stack. The resource name is derived from the matched route when using a router like `@koa/router`.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('koa', {
+  service: 'my-koa-api',
+  headers: ['x-request-id']
+})
+
+const Koa = require('koa')
+const Router = require('@koa/router')
+
+const app = new Koa()
+const router = new Router()
+
+router.get('/users/:id', async ctx => {
+  ctx.body = { id: ctx.params.id }
+})
+
+app.use(router.routes())
+app.listen(3000)
+```
+
+## Hapi
+
+Plugin name: `hapi`  
+Package: [`@hapi/hapi`](https://www.npmjs.com/package/@hapi/hapi)
+
+The Hapi plugin instruments route handlers and lifecycle methods.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('hapi', {
+  service: 'my-hapi-api',
+  headers: ['x-request-id']
+})
+
+const Hapi = require('@hapi/hapi')
+
+const init = async () => {
+  const server = Hapi.server({ port: 3000 })
+
+  server.route({
+    method: 'GET',
+    path: '/users/{id}',
+    handler: (request) => ({ id: request.params.id })
+  })
+
+  await server.start()
+}
+
+init()
+```
+
+## Hono
+
+Plugin name: `hono`  
+Package: [`hono`](https://www.npmjs.com/package/hono)
+
+The Hono plugin instruments Hono applications running on Node.js.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('hono', {
+  service: 'my-hono-api'
+})
+
+const { Hono } = require('hono')
+const { serve } = require('@hono/node-server')
+
+const app = new Hono()
+
+app.get('/users/:id', (c) => {
+  return c.json({ id: c.req.param('id') })
+})
+
+serve(app)
+```
+
+## Next.js
+
+Plugin name: `next`  
+Package: [`next`](https://www.npmjs.com/package/next)
+
+The Next.js plugin traces SSR page requests and API routes. It creates a span for each incoming request handled by the Next.js server.
+
+```javascript
+// instrumentation.js (Next.js instrumentation hook)
+export async function register() {
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    const tracer = require('dd-trace').init()
+
+    tracer.use('next', {
+      service: 'my-nextjs-app',
+      hooks: {
+        request: (span, req, res) => {
+          span.setTag('next.page', req.url)
+        }
+      }
+    })
+  }
+}
+```
+
+<Tip>
+  Place the tracer initialization in Next.js's `instrumentation.js` file and set `experimental.instrumentationHook: true` in `next.config.js` for proper initialization order.
+</Tip>
+
+The `next` plugin supports the following additional option:
+
+| Option | Type | Description |
+|--------|------|-------------|
+| `hooks.request` | `(span, req, res) => void` | Hook called just before the request span finishes. |
+
+## Restify
+
+Plugin name: `restify`  
+Package: [`restify`](https://www.npmjs.com/package/restify)
+
+The Restify plugin instruments REST API servers.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('restify', {
+  service: 'my-restify-api',
+  headers: ['x-request-id']
+})
+
+const restify = require('restify')
+const server = restify.createServer()
+
+server.get('/users/:id', (req, res, next) => {
+  res.send({ id: req.params.id })
+  return next()
+})
+
+server.listen(3000)
+```
+
+## Connect
+
+Plugin name: `connect`  
+Package: [`connect`](https://www.npmjs.com/package/connect)
+
+The Connect plugin instruments the Connect middleware framework.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+tracer.use('connect', {
+  service: 'my-connect-app'
+})
+
+const connect = require('connect')
+const http = require('http')
+
+const app = connect()
+
+app.use('/users', (req, res) => {
+  res.end(JSON.stringify({ path: req.url }))
+})
+
+http.createServer(app).listen(3000)
+```

@@ -1,0 +1,121 @@
+---
+title: "Environment variables"
+description: "Complete reference of all DD_* environment variables supported by dd-trace-js."
+---
+
+All environment variables listed here can be used in place of — or alongside — programmatic configuration options passed to `tracer.init()`. When both are set, **programmatic configuration takes precedence**, except where noted (e.g. `DD_LLMOBS_ENABLED` takes precedence over the `llmobs` init option).
+
+## Core
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_SERVICE` | Package name | The service name reported to Datadog. Inferred from `package.json` if not set. Also accepts `OTEL_SERVICE_NAME`. |
+| `DD_ENV` | — | The deployment environment (e.g. `prod`, `pre-prod`, `stage`). |
+| `DD_VERSION` | Package version | The application version. Inferred from `package.json` if not set. |
+| `DD_AGENT_HOST` | `127.0.0.1` | Hostname of the Datadog Agent to which traces are submitted. |
+| `DD_TRACE_AGENT_PORT` | `8126` | Port of the Datadog Agent. |
+| `DD_TRACE_AGENT_URL` | — | Full URL of the trace agent (e.g. `http://agent:8126` or `unix:///var/run/datadog/apm.socket`). Takes priority over `DD_AGENT_HOST` and `DD_TRACE_AGENT_PORT`. |
+| `DD_TAGS` | — | Comma-separated list of global tags applied to every span (e.g. `team:backend,region:us-east`). Also accepts `OTEL_RESOURCE_ATTRIBUTES`. |
+| `DD_SERVICE_MAPPING` | — | Rename services per integration (e.g. `postgres:pg-primary,redis:cache`). |
+
+## Tracing
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_APM_TRACING_ENABLED` | `true` | Set to `false` to disable APM tracing when using standalone products such as ASM without APM. |
+| `DD_TRACE_ENABLED` | `true` | Master switch to enable or disable the tracer entirely. |
+| `DD_TRACE_DEBUG` | `false` | Enables debug logging from the tracer to `stderr`. |
+| `DD_TRACE_LOG_LEVEL` | `debug` | Minimum log level when debug logging is enabled. One of `debug`, `info`, `warn`, `error`. Also accepts `OTEL_LOG_LEVEL`. |
+| `DD_TRACE_STARTUP_LOGS` | `false` | Logs tracer configuration and diagnostic information on startup. |
+| `DD_TRACE_SAMPLE_RATE` | — | Head-based sample rate between `0.0` (drop all) and `1.0` (keep all). See [Sampling configuration](/configuration/sampling). Also accepts `OTEL_TRACES_SAMPLER` / `OTEL_TRACES_SAMPLER_ARG`. |
+| `DD_TRACE_RATE_LIMIT` | — | Maximum number of traces sampled per second. Defaults to deferring the decision to the Agent. See [Sampling configuration](/configuration/sampling). |
+| `DD_TRACE_SAMPLING_RULES` | `[]` | JSON array of sampling rules (e.g. `[{"service":"web","sampleRate":0.5}]`). See [Sampling configuration](/configuration/sampling). |
+| `DD_SPAN_SAMPLING_RULES` | `[]` | JSON array of span sampling rules used to keep individual spans from dropped traces. |
+| `DD_SPAN_SAMPLING_RULES_FILE` | — | Path to a JSON file containing span sampling rules. |
+| `DD_TRACE_PROPAGATION_STYLE` | — | Comma-separated list of context propagation styles (e.g. `datadog,tracecontext`). Can be overridden per direction with `DD_TRACE_PROPAGATION_STYLE_INJECT` / `DD_TRACE_PROPAGATION_STYLE_EXTRACT`. |
+| `DD_TRACE_AGENT_PROTOCOL_VERSION` | `0.4` | Agent protocol version. Must be supported by the installed Agent. |
+| `DD_TRACE_FLUSH_INTERVAL` | `2000` | Interval in milliseconds at which collected traces are sent to the Agent. |
+| `DD_TRACE_PARTIAL_FLUSH_MIN_SPANS` | `1000` | Number of spans that triggers a partial flush for very large traces. |
+| `DD_TRACE_REPORT_HOSTNAME` | `false` | Reports the service host's hostname as a tag on metrics. |
+| `DD_TRACE_CLIENT_IP_ENABLED` | `false` | Enables collection of the client IP address from incoming HTTP request headers. |
+| `DD_TRACE_CLIENT_IP_HEADER` | — | Custom header name used to source the `http.client_ip` tag. |
+| `DD_DBM_PROPAGATION_MODE` | `disabled` | Database Monitoring to APM link mode. One of `disabled`, `service`, `full`. |
+
+## Profiling
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_PROFILING_ENABLED` | `false` | Enables continuous profiling. |
+
+## AppSec
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_APPSEC_ENABLED` | `false` | Enables Application Security Management (AppSec). |
+| `DD_APPSEC_RULES` | — | Path to a custom AppSec rules file. |
+| `DD_APPSEC_TRACE_RATE_LIMIT` | `100` | Maximum number of AppSec attack traces sampled per second. |
+| `DD_APPSEC_WAF_TIMEOUT` | `5000` | Maximum time in microseconds the WAF is allowed to run synchronously. |
+| `DD_APPSEC_OBFUSCATION_PARAMETER_KEY_REGEXP` | — | Regex to redact sensitive data by key in attack reports. |
+| `DD_APPSEC_OBFUSCATION_PARAMETER_VALUE_REGEXP` | — | Regex to redact sensitive data by value in attack reports. |
+| `DD_APPSEC_HTTP_BLOCKED_TEMPLATE_HTML` | — | Path to a custom HTML blocking response template. |
+| `DD_APPSEC_HTTP_BLOCKED_TEMPLATE_JSON` | — | Path to a custom JSON blocking response template. |
+| `DD_APPSEC_GRAPHQL_BLOCKED_TEMPLATE_JSON` | — | Path to a custom JSON blocking response template for GraphQL requests. |
+| `DD_APPSEC_AUTO_USER_INSTRUMENTATION_MODE` | `identification` | Automated user event tracking mode. One of `identification` (collect IDs as-is), `anonymous` (hash IDs), `disabled`. |
+| `DD_APPSEC_RASP_ENABLED` | `false` | Enables Runtime Application Self-Protection (RASP). |
+| `DD_APPSEC_STACK_TRACE_ENABLED` | `true` | Enables stack trace reporting for AppSec events. |
+| `DD_APPSEC_MAX_STACK_TRACES` | `2` | Maximum number of stack traces reported per AppSec event. |
+| `DD_APPSEC_MAX_STACK_TRACE_DEPTH` | `32` | Maximum depth of each reported stack trace. |
+| `DD_API_SECURITY_ENABLED` | `true` | Enables API Security schema collection (requires AppSec). |
+| `DD_API_SECURITY_ENDPOINT_COLLECTION_ENABLED` | `true` | Enables per-endpoint schema collection. |
+
+## LLM Observability
+
+<Note>
+  `DD_LLMOBS_ENABLED` takes precedence over the `llmobs` programmatic init option.
+</Note>
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_LLMOBS_ENABLED` | — | Enables LLM Observability tracing. |
+| `DD_LLMOBS_ML_APP` | — | The name of your ML application. |
+| `DD_LLMOBS_AGENTLESS_ENABLED` | `false` | Set to `true` to send data directly to Datadog without a local Agent. |
+
+## Logs
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_LOGS_INJECTION` | `false` | Automatically injects trace and span IDs into log records to correlate traces with logs. Works with supported logging libraries (pino, winston, bunyan, etc.). |
+
+## Runtime metrics
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_RUNTIME_METRICS_ENABLED` | `false` | Enables collection and reporting of runtime metrics (event loop lag, heap usage, GC statistics). |
+| `DD_RUNTIME_METRICS_GC_ENABLED` | — | Enables garbage collection runtime metrics specifically. Requires `DD_RUNTIME_METRICS_ENABLED`. |
+| `DD_RUNTIME_METRICS_EVENT_LOOP_ENABLED` | — | Enables event loop runtime metrics specifically. Requires `DD_RUNTIME_METRICS_ENABLED`. |
+| `DD_RUNTIME_METRICS_RUNTIME_ID_ENABLED` | `false` | Adds an auto-generated `runtime-id` tag to runtime metrics. |
+| `DD_DOGSTATSD_HOST` | — | Hostname of the DogStatsD agent to which runtime metrics are submitted. |
+| `DD_DOGSTATSD_PORT` | `8125` | Port of the DogStatsD agent. |
+
+## Data Streams Monitoring
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_DATA_STREAMS_ENABLED` | `false` | Enables Data Streams Monitoring for Kafka, RabbitMQ, and other message-passing systems. |
+
+## Dynamic Instrumentation
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_DYNAMIC_INSTRUMENTATION_ENABLED` | `false` | Enables Dynamic Instrumentation (live debugging without redeployment). |
+| `DD_DYNAMIC_INSTRUMENTATION_PROBE_FILE` | — | Path to a local probes configuration file. |
+| `DD_DYNAMIC_INSTRUMENTATION_CAPTURE_TIMEOUT_MS` | `15` | Timeout in milliseconds for capturing variable values at a probe. |
+| `DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS` | `1` | Interval in seconds between uploads of captured probe data. |
+| `DD_DYNAMIC_INSTRUMENTATION_REDACTED_IDENTIFIERS` | `[]` | Comma-separated list of additional identifier names to redact in captured data. |
+| `DD_DYNAMIC_INSTRUMENTATION_REDACTION_EXCLUDED_IDENTIFIERS` | `[]` | Comma-separated list of built-in redacted identifiers to exclude from redaction. |
+
+## Remote Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DD_REMOTE_CONFIG_POLL_INTERVAL_SECONDS` | `5` | Polling interval in seconds for Remote Configuration updates. |

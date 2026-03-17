@@ -1,0 +1,129 @@
+---
+title: "Configuration overview"
+description: "Configure dd-trace-js using programmatic options or environment variables."
+---
+
+The dd-trace-js tracer can be configured in two ways: programmatically via options passed to `tracer.init()`, or through environment variables. Programmatic configuration always takes precedence over the corresponding environment variable.
+
+<Note>
+  `tracer.init()` must be called **before** importing any other modules. Place it at the very top of your application's entry point.
+</Note>
+
+## Configuration approaches
+
+<Tabs>
+  <Tab title="Programmatic (init options)">
+    Pass an options object to `tracer.init()`. This is useful when configuration values are determined at runtime or need to be read from a secrets manager.
+
+    ```javascript
+    // Must be the first require in your application
+    const tracer = require('dd-trace').init({
+      service: 'my-web-service',
+      env: 'production',
+      version: '1.2.3',
+
+      // Agent connection
+      hostname: '127.0.0.1',
+      port: 8126,
+
+      // Sampling
+      sampleRate: 1.0,
+      rateLimit: 100,
+
+      // Features
+      logInjection: true,
+      profiling: false,
+      plugins: true,
+
+      // Global tags applied to every span
+      tags: {
+        'team': 'backend',
+        'datacenter': 'us-east-1',
+      },
+    })
+    ```
+  </Tab>
+  <Tab title="Environment variables">
+    Set environment variables before starting your Node.js process. This is the recommended approach for containerized deployments.
+
+    ```shell
+    DD_SERVICE=my-web-service \
+    DD_ENV=production \
+    DD_VERSION=1.2.3 \
+    DD_AGENT_HOST=127.0.0.1 \
+    DD_TRACE_AGENT_PORT=8126 \
+    DD_TRACE_SAMPLE_RATE=1.0 \
+    DD_LOGS_INJECTION=true \
+    DD_TAGS=team:backend,datacenter:us-east-1 \
+    node server.js
+    ```
+
+    Then initialize the tracer with no options:
+
+    ```javascript
+    const tracer = require('dd-trace').init()
+    ```
+  </Tab>
+</Tabs>
+
+## Key options
+
+| Option | Environment variable | Default | Description |
+|--------|---------------------|---------|-------------|
+| `service` | `DD_SERVICE` | package name | The service name reported to Datadog. Inferred from `package.json` if not set. |
+| `env` | `DD_ENV` | — | The deployment environment (e.g. `prod`, `staging`). |
+| `version` | `DD_VERSION` | package version | The application version. Inferred from `package.json` if not set. |
+| `hostname` | `DD_AGENT_HOST` | `127.0.0.1` | Hostname of the Datadog Agent. |
+| `port` | `DD_TRACE_AGENT_PORT` | `8126` | Port of the Datadog Agent. |
+| `url` | `DD_TRACE_AGENT_URL` | — | Full URL of the trace agent. Takes priority over `hostname` and `port`. |
+| `logInjection` | `DD_LOGS_INJECTION` | `false` | Injects trace IDs into log records for log-trace correlation. |
+| `profiling` | `DD_PROFILING_ENABLED` | `false` | Enables continuous profiling. |
+| `plugins` | — | `true` | Loads all built-in auto-instrumentation plugins. |
+| `tags` | `DD_TAGS` | `{}` | Global tags attached to every span. |
+| `sampleRate` | `DD_TRACE_SAMPLE_RATE` | — | Head-based sample rate between `0.0` and `1.0`. |
+
+## Unified service tagging
+
+Datadog recommends setting `service`, `env`, and `version` on every service. This enables [Unified Service Tagging](https://docs.datadoghq.com/getting_started/tagging/unified_service_tagging/), which correlates traces, logs, and metrics across your infrastructure.
+
+```javascript
+const tracer = require('dd-trace').init({
+  service: 'checkout-api',
+  env: process.env.NODE_ENV,
+  version: process.env.APP_VERSION,
+})
+```
+
+## Agent connection
+
+By default the tracer connects to a local Datadog Agent at `127.0.0.1:8126`. Use `url` when the Agent is on a different host or you need to specify a Unix socket:
+
+```javascript
+const tracer = require('dd-trace').init({
+  // HTTP
+  url: 'http://datadog-agent:8126',
+
+  // Unix Domain Socket
+  // url: 'unix:///var/run/datadog/apm.socket',
+})
+```
+
+## Custom logger
+
+By default tracer debug logging is disabled. Enable it with `DD_TRACE_DEBUG=true` and optionally provide a custom logger:
+
+```javascript
+const tracer = require('dd-trace').init({
+  logger: {
+    error: (err) => myLogger.error(err),
+    warn: (message) => myLogger.warn(message),
+    info: (message) => myLogger.info(message),
+    debug: (message) => myLogger.debug(message),
+  },
+})
+```
+
+## Further reading
+
+- [Environment variables](/configuration/environment-variables) — Full reference of all supported `DD_*` variables.
+- [Sampling configuration](/configuration/sampling) — Control which traces are kept and at what rate.

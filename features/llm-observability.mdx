@@ -1,0 +1,195 @@
+---
+title: "LLM Observability"
+description: "Trace AI and LLM calls, capture token usage, and monitor prompt and completion content with Datadog LLM Observability."
+keywords: ["llm observability", "llmobs", "ai tracing", "openai", "langchain", "anthropic", "dd-trace"]
+---
+
+LLM Observability gives you visibility into AI-powered features in your application: it traces calls to language models, records input prompts and output completions, tracks token usage, and lets you evaluate quality metrics over time.
+
+## Enable LLM Observability
+
+<Steps>
+  <Step title="Set environment variables">
+    ```bash
+    DD_LLMOBS_ENABLED=1 \
+    DD_LLMOBS_ML_APP=my-ai-app \
+    node server.js
+    ```
+  </Step>
+  <Step title="Initialize the tracer">
+    LLM Observability requires the tracer to be initialized first:
+
+    ```javascript
+    const tracer = require('dd-trace').init({
+      llmobs: {
+        mlApp: 'my-ai-app',
+      },
+    })
+    ```
+
+    <Note>
+      The `DD_LLMOBS_ENABLED` environment variable takes precedence over the programmatic `llmobs` option when both are set.
+    </Note>
+  </Step>
+  <Step title="(Optional) Enable agentless mode">
+    If you are running without a Datadog Agent, set `agentlessEnabled` to send data directly to the Datadog intake:
+
+    ```bash
+    DD_LLMOBS_ENABLED=1 \
+    DD_LLMOBS_ML_APP=my-ai-app \
+    DD_LLMOBS_AGENTLESS_ENABLED=true \
+    DD_API_KEY=<your-api-key> \
+    node server.js
+    ```
+  </Step>
+</Steps>
+
+## Configuration options
+
+<ParamField path="llmobs.mlApp" type="string">
+  The name of your ML application. Groups traces in the Datadog UI. Environment variable: `DD_LLMOBS_ML_APP`.
+</ParamField>
+
+<ParamField path="llmobs.agentlessEnabled" type="boolean" default="false">
+  Send LLM Observability data directly to Datadog without a local Agent. Requires `DD_API_KEY`. Environment variable: `DD_LLMOBS_AGENTLESS_ENABLED`.
+</ParamField>
+
+## Auto-instrumentation
+
+dd-trace automatically instruments the following AI providers when the corresponding npm packages are installed and the tracer is initialized with LLM Observability enabled:
+
+| Provider | npm package |
+|---|---|
+| OpenAI | `openai` |
+| Anthropic | `@anthropic-ai/sdk` |
+| LangChain | `langchain` |
+| LangGraph | `@langchain/langgraph` |
+| Google Cloud Vertex AI | `@google-cloud/vertexai` |
+| Google GenAI | `@google/generative-ai` |
+| AWS Bedrock (via aws-sdk) | `@aws-sdk/client-bedrock-runtime` |
+
+Each auto-instrumented call produces a span with the model name, provider, token counts, and prompt/completion content.
+
+## Manual SDK
+
+For providers not covered by auto-instrumentation, or to add custom spans to your AI pipeline, use `tracer.llmobs` directly.
+
+### Check if LLM Observability is active
+
+```javascript
+if (tracer.llmobs.enabled) {
+  // LLM Observability is running
+}
+```
+
+### Trace a function
+
+Wrap a function to create a span automatically:
+
+```javascript
+const result = tracer.llmobs.trace(
+  {
+    kind: 'llm',
+    name: 'chat-completion',
+    modelName: 'gpt-4o',
+    modelProvider: 'openai',
+    sessionId: 'session-abc',
+  },
+  (span) => {
+    const response = callOpenAI(prompt)
+    tracer.llmobs.annotate(span, {
+      inputData: [{ role: 'user', content: prompt }],
+      outputData: [{ role: 'assistant', content: response.text }],
+      metrics: {
+        inputTokens: response.usage.prompt_tokens,
+        outputTokens: response.usage.completion_tokens,
+        totalTokens: response.usage.total_tokens,
+      },
+    })
+    return response
+  }
+)
+```
+
+### Wrap a function
+
+`wrap` returns a new function that creates a span every time it is called:
+
+```javascript
+const tracedChat = tracer.llmobs.wrap(
+  {
+    kind: 'workflow',
+    name: 'rag-pipeline',
+  },
+  async function ragPipeline(query) {
+    const docs = await retrieve(query)
+    return await generate(query, docs)
+  }
+)
+```
+
+### Span kinds
+
+Every LLM Observability span has a `kind` that describes its role in the pipeline:
+
+| Kind | Description |
+|---|---|
+| `llm` | A raw call to a language model. Accepts `modelName` and `modelProvider`. |
+| `chat` | A chat-style call where messages have roles. |
+| `tool` | An external tool or function called by an agent. |
+| `agent` | An autonomous agent that orchestrates other spans. |
+| `workflow` | A multi-step sequence of operations. |
+| `retrieval` | A vector search or document retrieval step. |
+| `embedding` | A call to an embedding model. Accepts `modelName` and `modelProvider`. |
+
+### Annotate a span
+
+Annotate sets inputs, outputs, metadata, and metrics on a span. Call it inside the traced function:
+
+```javascript
+tracer.llmobs.annotate({
+  inputData: [{ role: 'user', content: 'What is 2+2?' }],
+  outputData: [{ role: 'assistant', content: '4' }],
+  metadata: { temperature: 0.7, maxTokens: 100 },
+  metrics: { inputTokens: 8, outputTokens: 2, totalTokens: 10 },
+  tags: { environment: 'production' },
+})
+```
+
+### Export a span
+
+Get the trace and span IDs for a span to correlate with evaluation metrics:
+
+```javascript
+const spanRef = tracer.llmobs.exportSpan(span)
+// { traceId: '...', spanId: '...' }
+```
+
+### Flush pending data
+
+In short-lived processes (scripts, serverless functions), flush before exiting:
+
+```javascript
+await tracer.llmobs.flush()
+```
+
+### TypeScript decorator
+
+In TypeScript, use the `decorate` method as a function decorator:
+
+```typescript
+import tracer from 'dd-trace'
+
+const { decorate } = tracer.llmobs
+
+class MyAgent {
+  @decorate({ kind: 'agent', name: 'my-agent' })
+  async run(query: string) {
+    // ...
+  }
+}
+```
+
+<Note>
+  The `decorate` decorator is only supported in TypeScript. It is not available in plain Node.js JavaScript.
+</Note>

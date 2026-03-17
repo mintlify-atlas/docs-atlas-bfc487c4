@@ -1,0 +1,369 @@
+---
+title: "Span API"
+description: "Reference for the Span interface, representing a single unit of work in a trace."
+---
+
+A `Span` represents a single logical unit of work as part of a larger trace. Spans can be nested to form a trace tree. You obtain spans from `tracer.startSpan()`, `tracer.trace()`, or the active span via `tracer.scope().active()`.
+
+```typescript
+import tracer from 'dd-trace';
+const span: tracer.Span = tracer.startSpan('my.operation');
+```
+
+---
+
+## context
+
+```typescript
+context(): SpanContext
+```
+
+Returns the `SpanContext` associated with this span. The context contains the trace ID, span ID, and baggage and is safe to use even after the span has finished.
+
+### Returns
+
+<ResponseField name="context" type="SpanContext">
+  The span's context. See [SpanContext API](/api/span-context).
+</ResponseField>
+
+### Example
+
+```javascript
+const ctx = span.context();
+console.log(ctx.toTraceId()); // '4bf92f3577b34da6a3ce929d0e0e4736'
+console.log(ctx.toSpanId());  // 'a3ce929d0e0e4736'
+```
+
+---
+
+## setOperationName
+
+```typescript
+setOperationName(name: string): this
+```
+
+Overrides the operation name set at span creation.
+
+### Parameters
+
+<ParamField path="name" type="string" required>
+  The new operation name for the span.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Span">
+  The span instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+span.setOperationName('renamed.operation');
+```
+
+---
+
+## setTag
+
+```typescript
+setTag(key: string, value: any): this
+```
+
+Sets a single key-value tag on the span. Tags are indexed metadata visible in the Datadog UI.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The tag key. Use dot-notation for namespaced tags (e.g., `http.status_code`).
+</ParamField>
+
+<ParamField path="value" type="any" required>
+  The tag value. Strings, numbers, and booleans are supported. Pass an `Error` object for the `error` key to mark the span as an error.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Span">
+  The span instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+span
+  .setTag('http.method', 'POST')
+  .setTag('http.status_code', 200)
+  .setTag('user.id', 'usr-42');
+
+// Mark span as an error
+span.setTag('error', new Error('Something went wrong'));
+```
+
+---
+
+## addTags
+
+```typescript
+addTags(tags: { [key: string]: any }): this
+```
+
+Sets multiple tags at once. Equivalent to calling `setTag()` for each entry.
+
+### Parameters
+
+<ParamField path="tags" type="object" required>
+  Key-value pairs of tags to add to the span.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Span">
+  The span instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+span.addTags({
+  'http.method': 'GET',
+  'http.url': '/api/users',
+  'http.status_code': 200,
+});
+```
+
+---
+
+## log
+
+```typescript
+log(fields: { [key: string]: any }, timestamp?: number): this
+```
+
+Adds a log entry to the span. Follows the OpenTracing log fields convention.
+
+### Parameters
+
+<ParamField path="fields" type="object" required>
+  Key-value log fields. The `event` key conventionally holds a short event name; the `error.object` key can hold an `Error`.
+</ParamField>
+
+<ParamField path="timestamp" type="number">
+  Optional timestamp in milliseconds since the Unix epoch. Defaults to now.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Span">
+  The span instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+span.log({ event: 'query.start', 'db.statement': 'SELECT *' });
+```
+
+---
+
+## logEvent
+
+```typescript
+logEvent(eventName: string, payload?: any): void
+```
+
+Logs an event with an optional payload. Shorthand for `log({ event: eventName, payload })`. Deprecated in favor of `log()` in newer OpenTracing implementations.
+
+### Parameters
+
+<ParamField path="eventName" type="string" required>
+  Name of the log event.
+</ParamField>
+
+<ParamField path="payload" type="any">
+  Optional event payload.
+</ParamField>
+
+---
+
+## finish
+
+```typescript
+finish(finishTime?: number): void
+```
+
+Marks the span as finished. Once finished, the span is queued for export to the Datadog agent. You must call this on every span created with `startSpan()`.
+
+<Note>
+  Spans created via `tracer.trace()` or `tracer.wrap()` finish automatically. You only need to call `finish()` on spans created with `tracer.startSpan()`.
+</Note>
+
+### Parameters
+
+<ParamField path="finishTime" type="number">
+  Optional finish time in milliseconds since the Unix epoch. Defaults to the current time.
+</ParamField>
+
+### Example
+
+```javascript
+const span = tracer.startSpan('background.job');
+try {
+  await doWork();
+} catch (err) {
+  span.setTag('error', err);
+} finally {
+  span.finish();
+}
+```
+
+---
+
+## addLink
+
+```typescript
+// Preferred form:
+addLink(link: { context: SpanContext, attributes?: Object }): void
+
+// Deprecated form:
+addLink(context: SpanContext, attributes?: Object): void
+```
+
+Causally links another span to this span. Links added after span creation do not affect sampling decisions — prefer adding links at span creation via `SpanOptions.links` or `TraceOptions.links`.
+
+<Warning>
+  The two-argument form `addLink(context, attributes)` is deprecated. Use the single-argument object form instead.
+</Warning>
+
+### Parameters
+
+<ParamField path="link" type="object" required>
+  An object with the following shape:
+
+  <Expandable title="link properties">
+    <ParamField path="link.context" type="SpanContext" required>
+      The context of the span to link to.
+    </ParamField>
+
+    <ParamField path="link.attributes" type="object">
+      Optional key-value attributes describing the relationship.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Example
+
+```javascript
+const producerSpan = tracer.startSpan('produce.message');
+// ... later in a consumer ...
+consumerSpan.addLink({
+  context: producerSpan.context(),
+  attributes: { 'messaging.system': 'kafka' },
+});
+```
+
+---
+
+## addLinks
+
+```typescript
+addLinks(links: { context: SpanContext, attributes?: Object }[]): void
+```
+
+Adds multiple span links at once.
+
+### Parameters
+
+<ParamField path="links" type="array" required>
+  An array of link objects, each with `context: SpanContext` and optional `attributes: object`.
+</ParamField>
+
+### Example
+
+```javascript
+span.addLinks([
+  { context: spanA.context() },
+  { context: spanB.context(), attributes: { cause: 'retry' } },
+]);
+```
+
+---
+
+## getBaggageItem
+
+```typescript
+getBaggageItem(key: string): string | undefined
+```
+
+Returns the value of a baggage item propagated across the trace.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The baggage key.
+</ParamField>
+
+### Returns
+
+<ResponseField name="value" type="string | undefined">
+  The baggage value, or `undefined` if not set.
+</ResponseField>
+
+---
+
+## setBaggageItem
+
+```typescript
+setBaggageItem(key: string, value: string): this
+```
+
+Sets a baggage item that will propagate to all descendant spans and across service boundaries.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The baggage key.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  The baggage value.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Span">
+  The span instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+span.setBaggageItem('tenant-id', 'acme-corp');
+console.log(span.getBaggageItem('tenant-id')); // 'acme-corp'
+```
+
+---
+
+## SpanOptions reference
+
+Passed to `tracer.startSpan()` and `tracer.trace()` / `tracer.wrap()`.
+
+<ResponseField name="childOf" type="Span | SpanContext | null">
+  Sets the parent. Pass `null` to force a root span even when an active parent exists in async context.
+</ResponseField>
+
+<ResponseField name="tags" type="object">
+  Initial tags to set at creation time.
+</ResponseField>
+
+<ResponseField name="startTime" type="number">
+  Custom start time (milliseconds since Unix epoch).
+</ResponseField>
+
+<ResponseField name="references" type="Reference[]">
+  Array of OpenTracing references (e.g., `FOLLOWS_FROM`).
+</ResponseField>
+
+<ResponseField name="integrationName" type="string">
+  Name of the integration creating this span.
+</ResponseField>

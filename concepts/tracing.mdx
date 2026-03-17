@@ -1,0 +1,213 @@
+---
+title: "Distributed tracing"
+description: "How dd-trace-js captures, structures, and exports traces from your Node.js application to Datadog."
+keywords: ["tracing", "traces", "tracer", "async context", "scope", "active span"]
+---
+
+A **trace** is a collection of spans that represent a single end-to-end request as it flows through your system. Traces let you see the complete path of a request—across services, databases, queues, and any other component—in a single view.
+
+## What is a trace?
+
+Every trace has:
+
+- A unique **trace ID** that ties all spans together
+- A **root span** — the first span created for the request
+- Zero or more **child spans** that represent sub-operations within the request
+
+Spans within a trace form a tree. Each span records its parent's span ID, which is how Datadog reconstructs the hierarchy when displaying a flame graph.
+
+```
+Trace ID: 7f3a9b2c1d4e5f6a
+│
+└─ [root] web.request  (100ms)
+   ├─ [child] express.middleware  (5ms)
+   ├─ [child] pg.query  (30ms)
+   └─ [child] redis.get  (2ms)
+```
+
+## How dd-trace captures traces automatically
+
+When you call `tracer.init()` before any other `require` statements, dd-trace patches supported libraries at import time. HTTP servers, database clients, message queue consumers, and other integrations are instrumented automatically — no code changes needed in most cases.
+
+```javascript
+// This must be the very first line of your application entry point
+const tracer = require('dd-trace').init({
+  service: 'my-node-app',
+  env: 'production',
+})
+
+// All subsequent requires are now instrumented automatically
+const express = require('express')
+const pg = require('pg')
+```
+
+<Note>
+  `tracer.init()` must run before any other `require` calls. If you import a library before initializing the tracer, that library will not be instrumented.
+</Note>
+
+## Trace IDs and span relationships
+
+Each span carries:
+
+| Field | Description |
+|---|---|
+| `traceId` | Shared by all spans in the same trace |
+| `spanId` | Unique ID for this span |
+| `parentId` | The `spanId` of the parent span (`null` for root spans) |
+
+You can read these values from a span's context:
+
+```javascript
+const span = tracer.scope().active()
+if (span) {
+  const ctx = span.context()
+  console.log(ctx.toTraceId())  // e.g. "7f3a9b2c1d4e5f6a"
+  console.log(ctx.toSpanId())   // e.g. "1a2b3c4d5e6f7a8b"
+}
+```
+
+## How the tracer works with the Datadog Agent
+
+dd-trace does not send data directly to Datadog's backend. Instead, it batches completed traces and sends them to a locally running **Datadog Agent** over HTTP.
+
+```
+Your App  ──[HTTP]──>  Datadog Agent (127.0.0.1:8126)  ──[HTTPS]──>  Datadog Backend
+```
+
+The default agent endpoint is `http://127.0.0.1:8126`. You can change this:
+
+```javascript
+tracer.init({
+  // Option 1: set the full URL
+  url: 'http://custom-agent-host:8126',
+
+  // Option 2: set hostname and port separately
+  hostname: 'custom-agent-host',
+  port: 8126,
+})
+```
+
+Or with environment variables:
+
+```bash
+DD_AGENT_HOST=custom-agent-host \
+DD_TRACE_AGENT_PORT=8126 \
+node app.js
+```
+
+Traces are flushed every 2000ms by default (`flushInterval`). The agent samples, enriches, and forwards them to Datadog.
+
+## Async context propagation in Node.js
+
+Node.js is single-threaded with an event loop, so traditional thread-local storage does not exist. dd-trace uses Node.js's built-in **`AsyncLocalStorage`** (via `AsyncResource`) to track which span is active at any point in asynchronous execution.
+
+When a span is active, any code that runs within its async context — including callbacks, promises, and `async/await` chains — automatically sees that span as the active span. Child spans created in that context are automatically linked to their parent.
+
+```javascript
+// The HTTP request handler runs in the context of an auto-created web.request span.
+// Any spans created inside the handler become children of that span automatically.
+app.get('/users/:id', async (req, res) => {
+  // This span is automatically a child of web.request
+  const user = await tracer.trace('db.getUser', async (span) => {
+    span.setTag('user.id', req.params.id)
+    return db.findUser(req.params.id)
+  })
+
+  res.json(user)
+})
+```
+
+## Scope and active span
+
+The **scope** is the mechanism that tracks the currently active span. You access it with `tracer.scope()`.
+
+```javascript
+const scope = tracer.scope()
+
+// Get the currently active span (or null if none)
+const activeSpan = scope.active()
+
+// Manually activate a span for the duration of a function
+scope.activate(span, () => {
+  // Inside this callback, scope.active() returns `span`
+  doWork()
+})
+
+// Bind a function to the current scope so it preserves context when called later
+const boundFn = scope.bind(someCallback)
+```
+
+`tracer.trace()` combines span creation and scope activation in one call — it is the recommended approach for manual instrumentation.
+
+## Creating a trace with `tracer.trace()`
+
+`tracer.trace()` creates a span, activates it on the current scope, and automatically finishes it when your function completes. It handles promises, callbacks, and synchronous functions.
+
+<Tabs>
+  <Tab title="Async/await">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    async function handleRequest(userId) {
+      // The span is active for the duration of the async function.
+      // It finishes when the promise resolves or rejects.
+      return tracer.trace('user.fetch', { resource: userId }, async (span) => {
+        span.setTag('user.id', userId)
+
+        const user = await db.findUser(userId)
+        return user
+      })
+    }
+    ```
+  </Tab>
+  <Tab title="Callback">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    function handleRequest(userId, callback) {
+      // When fn accepts two parameters, the second is a `done` callback.
+      // Call done(err) to finish the span.
+      tracer.trace('user.fetch', { resource: userId }, (span, done) => {
+        span.setTag('user.id', userId)
+
+        db.findUser(userId, (err, user) => {
+          done(err)  // sets error tags if err is truthy, then finishes the span
+          callback(err, user)
+        })
+      })
+    }
+    ```
+  </Tab>
+  <Tab title="Synchronous">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    function computeHash(data) {
+      // Span finishes at the end of the synchronous function
+      return tracer.trace('crypto.hash', (span) => {
+        span.setTag('data.length', data.length)
+        return crypto.createHash('sha256').update(data).digest('hex')
+      })
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Signature
+
+```typescript
+tracer.trace<T>(name: string, fn: (span: Span) => T): T
+tracer.trace<T>(name: string, fn: (span: Span, done: (error?: Error) => void) => T): T
+tracer.trace<T>(name: string, options: TraceOptions & SpanOptions, fn: (span?: Span, done?: (error?: Error) => void) => T): T
+```
+
+### `TraceOptions` fields
+
+| Option | Type | Description |
+|---|---|---|
+| `resource` | `string` | The resource being operated on (max 5000 chars) |
+| `service` | `string` | Override the service name for this span (max 100 chars) |
+| `type` | `string` | The span type, e.g. `'web'`, `'db'`, `'cache'` |
+| `childOf` | `Span \| SpanContext \| null` | Explicit parent span. Pass `null` to force a root span |
+| `tags` | `object` | Initial tags to set on the span |
+| `startTime` | `number` | Override the span start time (milliseconds since epoch) |

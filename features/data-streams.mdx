@@ -1,0 +1,122 @@
+---
+title: "Data Streams Monitoring"
+description: "Track end-to-end data flow through messaging systems like Kafka, RabbitMQ, and SQS with Datadog Data Streams Monitoring."
+keywords: ["data streams", "dsm", "kafka", "rabbitmq", "sqs", "messaging", "dd-trace"]
+---
+
+Data Streams Monitoring (DSM) measures end-to-end latency across asynchronous messaging pipelines. It tracks how long messages take to travel from producer to consumer, identifies slow consumers, and surfaces bottlenecks across complex fan-out topologies.
+
+## Enable Data Streams Monitoring
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_DATA_STREAMS_ENABLED=true node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      dsmEnabled: true,
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Supported messaging systems
+
+The following integrations are automatically instrumented when DSM is enabled and the corresponding package is installed:
+
+| System | Plugin |
+|---|---|
+| Apache Kafka | `kafkajs` |
+| RabbitMQ | `amqplib` |
+| Amazon SQS / SNS | `aws-sdk` |
+| Azure Service Bus | `azure-service-bus` |
+| Azure Event Hubs | `azure-event-hubs` |
+| Google Cloud Pub/Sub | `google-cloud-pubsub` |
+
+For each message produced or consumed, DSM injects or extracts a pathway context that carries latency timestamps through the message headers.
+
+## Manual checkpointing
+
+For messaging systems not covered by auto-instrumentation, use `tracer.dataStreamsCheckpointer` to record produce and consume checkpoints manually.
+
+### Set a produce checkpoint
+
+Call this when your application publishes a message. DSM injects its context into the carrier:
+
+```javascript
+const message = {
+  key: 'order-placed',
+  value: JSON.stringify(order),
+  headers: {},
+}
+
+tracer.dataStreamsCheckpointer.setProduceCheckpoint(
+  'kafka',          // streaming technology
+  'orders',         // topic / target
+  message.headers   // carrier to inject context into
+)
+
+await producer.send({ topic: 'orders', messages: [message] })
+```
+
+### Set a consume checkpoint
+
+Call this when your application receives a message. DSM extracts its context from the carrier:
+
+```javascript
+for (const message of messages) {
+  tracer.dataStreamsCheckpointer.setConsumeCheckpoint(
+    'kafka',          // streaming technology
+    'orders',         // topic / source
+    message.headers   // carrier to extract context from
+  )
+
+  await processOrder(message)
+}
+```
+
+The `setConsumeCheckpoint` method returns the DSM pathway context associated with the message.
+
+### Track a transaction
+
+Use `trackTransaction` to tag a span with a transaction ID and a named checkpoint without pathway propagation. This is useful for correlating individual business transactions:
+
+```javascript
+tracer.dataStreamsCheckpointer.trackTransaction(
+  'txn-order-99',   // unique transaction ID (max 255 UTF-8 bytes)
+  'payment-check',  // logical checkpoint name
+  span              // span to tag (defaults to the active span)
+)
+```
+
+The span receives the `dsm.transaction.id` and `dsm.transaction.checkpoint` tags.
+
+## API reference
+
+### `setProduceCheckpoint(type, target, carrier)`
+
+| Parameter | Type | Description |
+|---|---|---|
+| `type` | `string` | Streaming technology, e.g. `'kafka'`, `'kinesis'`, `'sns'`. |
+| `target` | `string` | Destination name: topic, exchange, or stream. |
+| `carrier` | `object` | Object into which DSM context is injected (e.g. message headers). |
+
+### `setConsumeCheckpoint(type, source, carrier, manualCheckpoint?)`
+
+| Parameter | Type | Description |
+|---|---|---|
+| `type` | `string` | Streaming technology. |
+| `source` | `string` | Source name: topic, exchange, or stream. |
+| `carrier` | `object` | Object from which DSM context is extracted. |
+| `manualCheckpoint` | `boolean` | Whether this checkpoint was set manually. Defaults to `true`. |
+
+### `trackTransaction(transactionId, checkpointName, span?)`
+
+| Parameter | Type | Description |
+|---|---|---|
+| `transactionId` | `string` | Unique identifier for the transaction. Truncated to 255 UTF-8 bytes. |
+| `checkpointName` | `string` | Logical name for this checkpoint, stable per process lifetime. |
+| `span` | `Span \| null` | Span to tag. Defaults to the active span. |

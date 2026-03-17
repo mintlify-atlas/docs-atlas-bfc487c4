@@ -1,0 +1,524 @@
+---
+title: "Plugin configuration reference"
+description: "Configuration options for all built-in dd-trace plugins."
+---
+
+dd-trace automatically instruments supported libraries when they are loaded. You can configure individual plugins using `tracer.use()` or via the `plugins` option in `TracerOptions`.
+
+## Configuring plugins
+
+<CodeGroup>
+
+```javascript tracer.use()
+const tracer = require('dd-trace').init();
+
+// Configure a single plugin
+tracer.use('express', {
+  service: 'my-api',
+  headers: ['x-request-id'],
+});
+
+// Disable a plugin
+tracer.use('redis', false);
+```
+
+```javascript tracer.init() plugins option
+const tracer = require('dd-trace').init({
+  // Disable all auto-instrumentation
+  plugins: false,
+});
+
+// Then selectively enable what you need
+tracer.use('express');
+tracer.use('pg');
+```
+
+</CodeGroup>
+
+---
+
+## Common options
+
+All plugins that support instrumentation accept these base options:
+
+<ParamField path="service" type="string | function">
+  Override the service name for spans created by this plugin. Some plugins (e.g., `pg`, `mysql`, `oracledb`) accept a function `(params) => string` for dynamic service names.
+</ParamField>
+
+<ParamField path="enabled" type="boolean" default="true">
+  Whether this plugin is enabled.
+</ParamField>
+
+<ParamField path="measured" type="boolean | object" default="false">
+  Whether to measure the span. Can be an object with span names as keys and booleans as values for granular control.
+</ParamField>
+
+---
+
+## Web frameworks
+
+### express
+
+Instruments [Express](https://expressjs.com/) HTTP servers. Also applies to **connect**, **fastify**, **hapi**, **hono**, **koa**, **restify**, and **web** (which all extend the same `HttpServer` interface).
+
+<ParamField path="service" type="string">
+  Service name for request spans.
+</ParamField>
+
+<ParamField path="headers" type="string[]">
+  HTTP request headers to capture as span tags.
+</ParamField>
+
+<ParamField path="validateStatus" type="(code: number) => boolean">
+  Callback that determines whether a status code is an error. Returns `true` for success, `false` for error. Default: `code => code < 500`.
+</ParamField>
+
+<ParamField path="allowlist" type="string | RegExp | function | array">
+  URL paths that should be instrumented. Defaults to all paths.
+</ParamField>
+
+<ParamField path="blocklist" type="string | RegExp | function | array">
+  URL paths that should not be instrumented. Takes precedence over `allowlist`.
+</ParamField>
+
+<ParamField path="filter" type="(urlOrPath: string) => boolean">
+  Custom filter function. When provided, takes precedence over `allowlist`/`blocklist`.
+</ParamField>
+
+<ParamField path="middleware" type="boolean" default="true">
+  Whether to instrument middleware spans.
+</ParamField>
+
+<ParamField path="queryStringObfuscation" type="boolean | string | RegExp">
+  Whether and how to obfuscate query string values in `http.url`. Pass `true` to obfuscate all values, `false` to disable, or a regex to match values to redact.
+</ParamField>
+
+<ParamField path="hooks" type="object">
+  Lifecycle hooks.
+
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.request" type="(span?, req?, res?) => any">
+      Called just before the request span finishes.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+```javascript
+tracer.use('express', {
+  service: 'my-api',
+  headers: ['x-request-id', 'x-correlation-id'],
+  validateStatus: (code) => code < 500,
+  blocklist: ['/health', '/metrics'],
+  hooks: {
+    request: (span, req, res) => {
+      span.setTag('user.id', req.user?.id);
+    },
+  },
+});
+```
+
+---
+
+## HTTP client
+
+### http / http2
+
+Instruments the Node.js built-in `http` and `http2` modules. Also applies to **fetch** and **undici** (which extend `HttpClient`).
+
+For `http` and `http2`, root-level options apply to both clients and servers. Use `client` and `server` sub-keys to configure them independently.
+
+<ParamField path="client" type="HttpClient | boolean">
+  Client-specific configuration, or `false` to disable client instrumentation.
+</ParamField>
+
+<ParamField path="server" type="HttpServer | boolean">
+  Server-specific configuration, or `false` to disable server instrumentation.
+</ParamField>
+
+<ParamField path="splitByDomain" type="boolean" default="false">
+  Use the remote endpoint host as the service name instead of the default. Client only.
+</ParamField>
+
+<ParamField path="validateStatus" type="(code: number) => boolean">
+  For clients: default is `code => code < 400 || code >= 500`. For servers: default is `code => code < 500`.
+</ParamField>
+
+<ParamField path="propagationBlocklist" type="string | RegExp | function | array">
+  List of outbound URLs to which propagation headers should not be injected. Client only.
+</ParamField>
+
+<ParamField path="hooks" type="object">
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.request" type="(span?, req?, res?) => any">
+      Called just before the request span finishes.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="enablePropagationWithAmazonHeaders" type="boolean" default="false">
+  Enable injection of tracing headers into requests signed with AWS IAM headers. Disable if you get HTTP 403 errors.
+</ParamField>
+
+```javascript
+tracer.use('http', {
+  client: {
+    splitByDomain: true,
+    propagationBlocklist: ['https://analytics.internal'],
+  },
+  server: {
+    validateStatus: (code) => code < 500,
+    headers: ['x-request-id'],
+  },
+});
+```
+
+---
+
+## Databases
+
+### pg
+
+Instruments [node-postgres](https://node-postgres.com/).
+
+<ParamField path="service" type="string | ((params: any) => string)">
+  Service name or a function receiving connection parameters and returning a service name.
+</ParamField>
+
+<ParamField path="dbmPropagationMode" type="string">
+  Database Monitoring propagation mode for this plugin: `'disabled'`, `'service'`, or `'full'`. Overrides the global `dbmPropagationMode`.
+</ParamField>
+
+<ParamField path="appendComment" type="boolean">
+  Append the SQL comment propagation to the query string rather than prepending it. Prepending is the default; appended comments may be truncated on very long queries.
+</ParamField>
+
+```javascript
+tracer.use('pg', {
+  service: (params) => `postgres-${params.database}`,
+  dbmPropagationMode: 'full',
+});
+```
+
+### mysql / mysql2 / mariadb
+
+Instruments [mysql](https://github.com/mysqljs/mysql), [mysql2](https://github.com/sidorares/node-mysql2), and [mariadb](https://github.com/mariadb-corporation/mariadb-connector-nodejs).
+
+<ParamField path="service" type="string | ((params: any) => string)">
+  Service name or a function receiving connection parameters and returning a service name.
+</ParamField>
+
+```javascript
+tracer.use('mysql2', {
+  service: (params) => `mysql-${params.database}`,
+});
+```
+
+### oracledb
+
+Instruments [node-oracledb](https://oracle.github.io/node-oracledb/).
+
+<ParamField path="service" type="string | ((params: any) => string)">
+  Service name or a function receiving connection parameters.
+</ParamField>
+
+### mongodb-core / mongoose
+
+Instruments [mongodb-core](https://github.com/mongodb-js/mongodb-core) and [Mongoose](https://mongoosejs.com/).
+
+For `mongodb-core`:
+
+<ParamField path="heartbeatEnabled" type="boolean" default="true">
+  Whether to instrument MongoDB heartbeat spans.
+</ParamField>
+
+<ParamField path="queryInResourceName" type="boolean">
+  Whether to include the query contents in the resource name.
+</ParamField>
+
+### elasticsearch / opensearch
+
+Instruments [elasticsearch](https://github.com/elastic/elasticsearch-js) and [opensearch](https://github.com/opensearch-project/opensearch-js).
+
+<ParamField path="hooks" type="object">
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.query" type="(span?, params?) => any">
+      Called just before the query span finishes.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+---
+
+## Caching
+
+### redis
+
+Instruments [node_redis](https://github.com/NodeRedis/node_redis).
+
+<ParamField path="allowlist" type="string | RegExp | function | array">
+  List of commands to instrument. Defaults to all commands.
+</ParamField>
+
+<ParamField path="blocklist" type="string | RegExp | function | array">
+  List of commands to skip. Takes precedence over `allowlist`. Commands must be lowercase.
+</ParamField>
+
+<ParamField path="filter" type="(command: string) => boolean">
+  Custom filter function. Takes precedence over `allowlist`/`blocklist`.
+</ParamField>
+
+```javascript
+tracer.use('redis', {
+  allowlist: ['get', 'set', 'del'],
+  blocklist: ['ping'],
+});
+```
+
+### ioredis / iovalkey
+
+Instruments [ioredis](https://github.com/luin/ioredis) and [iovalkey](https://github.com/valkey-io/iovalkey). Same options as `redis`, plus:
+
+<ParamField path="splitByInstance" type="boolean" default="false">
+  Use a different service name per Redis instance, based on the configured connection name.
+</ParamField>
+
+---
+
+## GraphQL
+
+### graphql
+
+Instruments [graphql-js](https://github.com/graphql/graphql-js). The integration uses the operation name as the span resource name.
+
+<ParamField path="depth" type="number" default="-1">
+  Maximum depth of fields/resolvers to instrument. `0` instruments only the operation. `-1` instruments all fields.
+</ParamField>
+
+<ParamField path="source" type="boolean" default="false">
+  Include the query source as a span tag. Only enable this if sensitive data is always passed as variables, never in the query text.
+</ParamField>
+
+<ParamField path="variables" type="string[] | ((variables: object) => object)">
+  Variable names to record, or a callback that returns the key-value pairs to record.
+</ParamField>
+
+<ParamField path="collapse" type="boolean" default="true">
+  Collapse list items into a single span (e.g., `users.*.name` instead of `users.0.name`, `users.1.name`).
+</ParamField>
+
+<ParamField path="signature" type="boolean" default="true">
+  Whether to compute a canonical query signature for the resource name. Disable only if all operations are named.
+</ParamField>
+
+<ParamField path="hooks" type="object">
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.execute" type="(span?, args?, res?) => void">
+      Called during the execute phase.
+    </ParamField>
+    <ParamField path="hooks.validate" type="(span?, document?, errors?) => void">
+      Called during the validate phase.
+    </ParamField>
+    <ParamField path="hooks.parse" type="(span?, source?, document?) => void">
+      Called during the parse phase.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+```javascript
+tracer.use('graphql', {
+  depth: 2,
+  variables: ['userId', 'limit'],
+  hooks: {
+    execute: (span, args) => {
+      span.setTag('graphql.operation', args.operationName);
+    },
+  },
+});
+```
+
+---
+
+## AWS SDK
+
+### aws-sdk
+
+Instruments the [AWS SDK for JavaScript v2](https://github.com/aws/aws-sdk-js).
+
+<ParamField path="batchPropagationEnabled" type="boolean" default="false">
+  Inject tracing headers into all messages in batch SQS, Kinesis, and SNS send operations. Default behavior injects only the first message.
+</ParamField>
+
+<ParamField path="hooks" type="object">
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.request" type="(span?, response?) => any">
+      Called just before the AWS request span finishes.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="[serviceName]" type="boolean | object">
+  Per-service configuration. The key is the lowercase AWS service name (e.g., `s3`, `sqs`, `dynamodb`). Message queue services (`sqs`, `sns`, `kinesis`) can accept an object with `producer` and `consumer` boolean sub-keys.
+</ParamField>
+
+```javascript
+tracer.use('aws-sdk', {
+  // Disable S3 instrumentation
+  s3: false,
+  // Only instrument SQS consumer, not producer
+  sqs: { producer: false, consumer: true },
+  hooks: {
+    request: (span, response) => {
+      span.setTag('aws.request_id', response.requestId);
+    },
+  },
+});
+```
+
+---
+
+## Messaging
+
+### kafkajs
+
+Instruments [KafkaJS](https://kafka.js.org/).
+
+<ParamField path="service" type="string">
+  Service name for Kafka spans.
+</ParamField>
+
+<ParamField path="enabled" type="boolean" default="true">
+  Whether to enable the plugin.
+</ParamField>
+
+```javascript
+tracer.use('kafkajs', { service: 'my-kafka-consumer' });
+```
+
+### amqplib / amqp10 / rhea
+
+Instruments AMQP-based messaging libraries.
+
+<ParamField path="service" type="string">
+  Service name for messaging spans.
+</ParamField>
+
+### bullmq
+
+Instruments [BullMQ](https://github.com/taskforcesh/bullmq) job queues.
+
+<ParamField path="service" type="string">
+  Service name for BullMQ spans.
+</ParamField>
+
+---
+
+## AI and LLM
+
+### openai
+
+Instruments the [OpenAI Node.js SDK](https://github.com/openai/openai-node).
+
+<Note>
+  For logs, set `DD_API_KEY` and ensure your firewall allows connections to `http-intake.logs.datadoghq.com`. For metrics, enable [DogStatsD](https://docs.datadoghq.com/developers/dogstatsd/) in the Agent.
+</Note>
+
+<ParamField path="service" type="string">
+  Service name for OpenAI spans.
+</ParamField>
+
+<ParamField path="enabled" type="boolean" default="true">
+  Whether to enable the plugin.
+</ParamField>
+
+### anthropic
+
+Instruments the [@anthropic-ai/sdk](https://www.npmjs.com/package/@anthropic-ai/sdk) module.
+
+### langchain / langgraph
+
+Instruments [LangChain.js](https://js.langchain.com/) and [LangGraph](https://github.com/langchain-ai/langgraphjs).
+
+### google-cloud-vertexai / google-genai
+
+Instruments Google AI client libraries.
+
+---
+
+## Logging
+
+### pino / bunyan / winston
+
+Patches logging libraries to automatically inject trace identifiers (`dd.trace_id`, `dd.span_id`) into log records when `logInjection: true` is set on the tracer.
+
+```javascript
+tracer.init({ logInjection: true });
+tracer.use('pino'); // or 'bunyan', 'winston'
+```
+
+---
+
+## Other integrations
+
+### grpc
+
+Instruments the [grpc](https://github.com/grpc/grpc-node) module. Configure client and server independently.
+
+<ParamField path="client" type="GrpcConfig">
+  Client-specific gRPC configuration.
+</ParamField>
+
+<ParamField path="server" type="GrpcConfig">
+  Server-specific gRPC configuration.
+</ParamField>
+
+<ParamField path="metadata" type="string[] | ((variables: object) => object)">
+  Metadata entries to record as tags.
+</ParamField>
+
+### next
+
+Instruments [Next.js](https://nextjs.org/).
+
+<ParamField path="hooks" type="object">
+  <Expandable title="hooks properties">
+    <ParamField path="hooks.request" type="(span?, req?, res?) => any">
+      Called just before the request span finishes.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### moleculer
+
+Instruments [Moleculer](https://moleculer.services/).
+
+<ParamField path="client" type="boolean | MoleculerConfig">
+  Client configuration or `false` to disable client instrumentation.
+</ParamField>
+
+<ParamField path="server" type="boolean | MoleculerConfig">
+  Server configuration or `false` to disable server instrumentation.
+</ParamField>
+
+<ParamField path="meta" type="boolean" default="false">
+  Whether to include context meta as span tags.
+</ParamField>
+
+### ws
+
+Instruments the [ws](https://github.com/websockets/ws) WebSocket library.
+
+<ParamField path="traceWebsocketMessagesEnabled" type="boolean">
+  Whether to trace individual WebSocket messages. Env var: `DD_TRACE_WEBSOCKET_MESSAGES_ENABLED`.
+</ParamField>
+
+### prisma
+
+Instruments the [@prisma/client](https://www.prisma.io/docs/orm/prisma-client) module.
+
+<ParamField path="client" type="boolean">
+  Whether to instrument the Prisma client.
+</ParamField>
+
+<ParamField path="engine" type="boolean">
+  Whether to instrument the Prisma engine.
+</ParamField>

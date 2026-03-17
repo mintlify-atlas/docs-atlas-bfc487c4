@@ -1,0 +1,141 @@
+---
+title: "Runtime metrics"
+description: "Collect Node.js runtime metrics—CPU usage, event loop lag, garbage collection, and memory—and visualize them in Datadog."
+keywords: ["runtime metrics", "event loop", "gc", "garbage collection", "heap", "cpu", "dd-trace"]
+---
+
+Runtime metrics collects Node.js process-level metrics and sends them to the Datadog Agent via DogStatsD. You can correlate these metrics with APM traces to understand how runtime behavior affects request performance.
+
+## Enable runtime metrics
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```bash
+    DD_RUNTIME_METRICS_ENABLED=true node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      runtimeMetrics: true,
+    })
+    ```
+
+    To enable only specific metric groups:
+
+    ```javascript
+    const tracer = require('dd-trace').init({
+      runtimeMetrics: {
+        enabled: true,
+        gc: true,
+        eventLoop: true,
+      },
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Configuration options
+
+<ParamField path="runtimeMetrics" type="boolean | object" default="false">
+  Pass `true` to enable all runtime metrics, or an object to configure individual groups.
+</ParamField>
+
+<ParamField path="runtimeMetrics.enabled" type="boolean">
+  Enable runtime metrics. Environment variable: `DD_RUNTIME_METRICS_ENABLED`.
+</ParamField>
+
+<ParamField path="runtimeMetrics.gc" type="boolean">
+  Enable garbage collection metrics. When `false`, GC pause time and GC frequency metrics are not collected. Environment variable: `DD_RUNTIME_METRICS_GC_ENABLED`.
+</ParamField>
+
+<ParamField path="runtimeMetrics.eventLoop" type="boolean">
+  Enable event loop metrics. When `false`, event loop delay and utilization metrics are not collected. Environment variable: `DD_RUNTIME_METRICS_EVENT_LOOP_ENABLED`.
+</ParamField>
+
+<ParamField path="runtimeMetricsRuntimeId" type="boolean" default="false">
+  Add an auto-generated `runtime-id` tag to all metrics, enabling per-instance filtering. Environment variable: `DD_RUNTIME_METRICS_RUNTIME_ID_ENABLED`.
+</ParamField>
+
+## Collected metrics
+
+Metrics are flushed every 10 seconds. All time-based values are reported in nanoseconds.
+
+### CPU
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.cpu.user` | gauge | User-space CPU usage as a fraction (0–1). |
+| `runtime.node.cpu.system` | gauge | Kernel-space CPU usage as a fraction (0–1). |
+| `runtime.node.cpu.total` | gauge | Total CPU usage as a fraction (0–1). |
+
+### Memory
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.mem.heap_used` | gauge | V8 heap memory currently in use (bytes). |
+| `runtime.node.mem.heap_total` | gauge | Total V8 heap size (bytes). |
+| `runtime.node.mem.rss` | gauge | Resident set size: total process memory (bytes). |
+| `runtime.node.mem.external` | gauge | Memory used by C++ objects bound to V8 objects (bytes). |
+| `runtime.node.mem.total` | gauge | Total system memory (bytes). |
+| `runtime.node.mem.free` | gauge | Free system memory (bytes). |
+
+### Heap statistics
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.heap.total_heap_size` | gauge | Total V8 heap size (bytes). |
+| `runtime.node.heap.total_heap_size_executable` | gauge | Heap space reserved for executable code (bytes). |
+| `runtime.node.heap.total_physical_size` | gauge | Committed physical memory (bytes). |
+| `runtime.node.heap.total_available_size` | gauge | Available heap space (bytes). |
+| `runtime.node.heap.heap_size_limit` | gauge | Hard heap limit (bytes). |
+| `runtime.node.heap.malloced_memory` | gauge | Currently malloced memory (bytes). |
+| `runtime.node.heap.peak_malloced_memory` | gauge | Peak malloced memory since process start (bytes). |
+| `runtime.node.heap.size.by.space` | gauge | Heap space size per V8 space (tagged `heap_space`). |
+| `runtime.node.heap.used_size.by.space` | gauge | Used heap size per V8 space. |
+| `runtime.node.heap.available_size.by.space` | gauge | Available heap size per V8 space. |
+| `runtime.node.heap.physical_size.by.space` | gauge | Physical heap size per V8 space. |
+
+### Event loop
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.event_loop.delay` | histogram | Event loop delay distribution: min, max, avg, p95, count (nanoseconds). |
+| `runtime.node.event_loop.utilization` | gauge | Fraction of time the event loop is active (0–1). |
+
+### Garbage collection
+
+When `gc` is enabled (requires the optional `@datadog/native-metrics` package):
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.gc.pause` | histogram | GC pause time distribution by GC type (nanoseconds). |
+| `runtime.node.gc.pause.by.type` | histogram | GC pause time broken down by GC type tag. |
+
+### Process
+
+| Metric | Type | Description |
+|---|---|---|
+| `runtime.node.process.uptime` | gauge | Process uptime in seconds. |
+
+## View metrics in Datadog
+
+Runtime metrics appear in the **Infrastructure > Processes** view and in APM service pages under the **JVM Metrics** (Node.js Runtime) tab. You can also query them in dashboards and monitors using the `runtime.node.*` namespace.
+
+<Tip>
+  Use the `service`, `env`, and `version` tags on runtime metrics to correlate them with your APM traces. These tags are set automatically from the tracer configuration.
+</Tip>
+
+## DogStatsD requirement
+
+Runtime metrics are sent via DogStatsD, which the Datadog Agent exposes on port `8125` by default. If your Agent is not on `localhost`, configure the DogStatsD hostname:
+
+```javascript
+const tracer = require('dd-trace').init({
+  runtimeMetrics: true,
+  dogstatsd: {
+    hostname: 'datadog-agent',
+    port: 8125,
+  },
+})
+```

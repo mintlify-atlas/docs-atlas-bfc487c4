@@ -1,0 +1,194 @@
+---
+title: "Bundling with webpack and esbuild"
+description: "How to bundle applications that use dd-trace, including the official esbuild plugin and webpack configuration."
+keywords: ["bundling", "esbuild", "webpack", "rspack", "native modules", "externals"]
+---
+
+Bundling Node.js applications with tools like esbuild or webpack requires special handling for `dd-trace`. This page explains why, and how to configure your bundler correctly.
+
+## Why bundling is tricky with dd-trace
+
+`dd-trace` uses several mechanisms that conflict with how bundlers work:
+
+- **Native addons**: Some optional features (profiling, IAST rewriting) use `.node` native modules that cannot be bundled.
+- **Dynamic requires**: The instrumentation system uses `require()` with dynamic paths at runtime to intercept third-party modules. Bundlers typically resolve all `require()` calls at build time.
+- **Module interception**: Instrumentation works by hooking into `require()` or the ESM loader after the bundle is loaded. The bundled modules are no longer loaded through Node.js's standard module system, so the hook may not fire for every module.
+- **`@datadog/*` packages**: Many internal Datadog packages contain native code or rely on runtime module resolution that is incompatible with bundling.
+
+The recommended approach is to mark `dd-trace` and all `@datadog/*` packages as external so they are `require()`d at runtime from `node_modules` rather than inlined into your bundle.
+
+## esbuild
+
+The `datadog-esbuild` package is an official esbuild plugin that handles `dd-trace` instrumentation correctly in bundled builds.
+
+### Installation
+
+```bash
+npm install --save-dev datadog-esbuild
+```
+
+### Configuration
+
+Add the plugin to your esbuild build script:
+
+```javascript build.mjs
+import { build } from 'esbuild'
+import datadogPlugin from 'datadog-esbuild'
+
+await build({
+  entryPoints: ['src/index.js'],
+  bundle: true,
+  platform: 'node',
+  outfile: 'dist/index.js',
+  plugins: [datadogPlugin],
+})
+```
+
+Or with CommonJS:
+
+```javascript build.js
+const { build } = require('esbuild')
+const datadogPlugin = require('datadog-esbuild')
+
+build({
+  entryPoints: ['src/index.js'],
+  bundle: true,
+  platform: 'node',
+  outfile: 'dist/index.js',
+  plugins: [datadogPlugin],
+})
+```
+
+### What the plugin does
+
+The `datadog-esbuild` plugin (`packages/datadog-esbuild/index.js`) intercepts module resolution and load events during the build. For each module that `dd-trace` knows how to instrument:
+
+1. **CJS modules**: The plugin wraps the module code so that after execution, it publishes the module exports to the `dd-trace:bundler:load` diagnostic channel. This channel is the same mechanism used by the runtime instrumentation, so plugins receive module references at the correct time.
+2. **ESM modules**: The plugin generates a proxy module that uses `import-in-the-middle` to intercept and wrap the module's exports, mirroring the runtime ESM loader hook.
+3. **Git metadata**: The plugin reads `git config --get remote.origin.url` and `git rev-parse HEAD` at build time and injects `DD_GIT_REPOSITORY_URL` and `DD_GIT_COMMIT_SHA` into the bundle banner.
+
+### Minification requirement
+
+<Warning>
+If you use `--minify`, you must also pass `--keep-names`. The plugin throws an error if minification is enabled without `--keep-names`, because minifying function names breaks some dd-trace instrumentation that relies on function name detection.
+
+```javascript
+await build({
+  minify: true,
+  keepNames: true, // required when minify is true
+  plugins: [datadogPlugin],
+})
+```
+</Warning>
+
+### ESM output
+
+When building to ESM output (`format: 'esm'` or `outfile` ending in `.mjs`), the plugin automatically adds a banner that provides `require`, `__filename`, and `__dirname` globals, which are needed by some instrumented CJS packages:
+
+```javascript
+import { createRequire as $dd_createRequire } from 'module';
+import { fileURLToPath as $dd_fileURLToPath } from 'url';
+import { dirname as $dd_dirname } from 'path';
+globalThis.require ??= $dd_createRequire(import.meta.url);
+globalThis.__filename ??= $dd_fileURLToPath(import.meta.url);
+globalThis.__dirname ??= $dd_dirname(globalThis.__filename);
+```
+
+### IAST support
+
+If `DD_IAST_ENABLED=true` is set when running the build, the plugin also runs the IAST rewriter on application source files. This rewrites taint-tracking instrumentation into your application code at build time.
+
+---
+
+## webpack
+
+`dd-trace` does not have a dedicated webpack plugin. Instead, configure webpack to treat `dd-trace` and all Datadog packages as externals.
+
+### webpack.config.js
+
+```javascript webpack.config.js
+const path = require('path')
+
+module.exports = {
+  target: 'node',
+  entry: './src/index.js',
+  output: {
+    path: path.resolve(__dirname, 'dist'),
+    filename: 'index.js',
+  },
+  externals: [
+    // Exclude dd-trace and all @datadog/* packages
+    /^dd-trace$/,
+    /^@datadog\//,
+    // Also exclude packages with native addons that cannot be bundled
+    /\.node$/,
+  ],
+  externalsType: 'commonjs',
+}
+```
+
+<Note>
+The `externalsType: 'commonjs'` setting ensures that external packages are loaded with `require()` at runtime. These packages must be present in `node_modules` at the deployment target.
+</Note>
+
+### webpack with node_modules externals helper
+
+For larger projects it may be easier to exclude everything in `node_modules` and only bundle your own application code:
+
+```javascript webpack.config.js
+const path = require('path')
+const nodeExternals = require('webpack-node-externals')
+
+module.exports = {
+  target: 'node',
+  entry: './src/index.js',
+  output: {
+    path: path.resolve(__dirname, 'dist'),
+    filename: 'index.js',
+  },
+  externals: [nodeExternals()],
+}
+```
+
+Install `webpack-node-externals` with `npm install --save-dev webpack-node-externals`.
+
+---
+
+## Rspack
+
+Rspack is API-compatible with webpack. Use the same `externals` configuration shown above:
+
+```javascript rspack.config.js
+const { defineConfig } = require('@rspack/cli')
+
+module.exports = defineConfig({
+  target: 'node',
+  entry: './src/index.js',
+  output: {
+    filename: 'index.js',
+  },
+  externals: [
+    /^dd-trace$/,
+    /^@datadog\//,
+  ],
+  externalsType: 'commonjs',
+})
+```
+
+---
+
+## What must not be bundled
+
+Regardless of which bundler you use, always exclude the following from your bundle:
+
+| Package pattern | Reason |
+|---|---|
+| `dd-trace` | Core tracer — relies on runtime module hooks |
+| `@datadog/*` | All Datadog packages — may contain native addons or runtime-only logic |
+| `*.node` files | Native addons — cannot be inlined into JavaScript bundles |
+| `import-in-the-middle` | ESM interception library used by the tracer |
+| `dc-polyfill` | Diagnostic channel polyfill used by bundled instrumentation |
+
+<Tip>
+Deploy your bundle alongside a `node_modules` directory that contains `dd-trace` and `@datadog/*` packages. Your bundle requires these at runtime.
+</Tip>

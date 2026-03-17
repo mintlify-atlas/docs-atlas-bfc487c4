@@ -1,0 +1,204 @@
+---
+title: "Data Streams Checkpointer API"
+description: "Reference for the tracer.dataStreamsCheckpointer namespace — manual Data Streams Monitoring instrumentation."
+---
+
+The `tracer.dataStreamsCheckpointer` namespace provides a manual API for Data Streams Monitoring (DSM). Use it to instrument messaging systems that are not automatically instrumented or to add checkpoints to custom streaming pipelines.
+
+<Note>
+  Data Streams Monitoring must be enabled before these methods have any effect. Enable it with `dsmEnabled: true` in `TracerOptions` or by setting `DD_DATA_STREAMS_ENABLED=true`.
+</Note>
+
+```javascript
+const tracer = require('dd-trace').init({ dsmEnabled: true });
+const { dataStreamsCheckpointer } = tracer;
+```
+
+---
+
+## setProduceCheckpoint
+
+```typescript
+dataStreamsCheckpointer.setProduceCheckpoint(
+  type: string,
+  target: string,
+  carrier: any
+): void
+```
+
+Sets a produce checkpoint and injects the DSM pathway context into the carrier. Call this when your application sends a message to a queue, topic, or stream.
+
+### Parameters
+
+<ParamField path="type" type="string" required>
+  The streaming technology identifier (e.g., `'kafka'`, `'kinesis'`, `'sns'`, `'sqs'`, `'rabbitmq'`).
+</ParamField>
+
+<ParamField path="target" type="string" required>
+  The destination of the data: topic name, exchange name, or stream name.
+</ParamField>
+
+<ParamField path="carrier" type="any" required>
+  The message carrier object. The DSM context is injected into this object as metadata. Must be mutable.
+</ParamField>
+
+### Example
+
+```javascript
+// Kafka producer
+async function sendMessage(topic, message) {
+  const carrier = { headers: {} };
+
+  dataStreamsCheckpointer.setProduceCheckpoint('kafka', topic, carrier);
+
+  await producer.send({
+    topic,
+    messages: [{
+      value: JSON.stringify(message),
+      headers: carrier.headers,
+    }],
+  });
+}
+```
+
+---
+
+## setConsumeCheckpoint
+
+```typescript
+dataStreamsCheckpointer.setConsumeCheckpoint(
+  type: string,
+  source: string,
+  carrier: any,
+  manualCheckpoint?: boolean
+): any
+```
+
+Sets a consume checkpoint and extracts the DSM pathway context from the carrier. Call this when your application receives a message from a queue, topic, or stream.
+
+### Parameters
+
+<ParamField path="type" type="string" required>
+  The streaming technology identifier (e.g., `'kafka'`, `'kinesis'`, `'sns'`, `'sqs'`).
+</ParamField>
+
+<ParamField path="source" type="string" required>
+  The source of the data: topic name, exchange name, or stream name.
+</ParamField>
+
+<ParamField path="carrier" type="any" required>
+  The message carrier object containing the DSM context to extract.
+</ParamField>
+
+<ParamField path="manualCheckpoint" type="boolean" default="true">
+  Whether this checkpoint was manually set. Defaults to `true`. Set to `false` for auto-instrumented paths.
+</ParamField>
+
+### Returns
+
+<ResponseField name="context" type="any">
+  The DSM context associated with the current pathway, or `null` if no context was found.
+</ResponseField>
+
+### Example
+
+```javascript
+// Kafka consumer
+consumer.on('message', (topic, message) => {
+  const carrier = { headers: message.headers };
+
+  dataStreamsCheckpointer.setConsumeCheckpoint('kafka', topic, carrier);
+
+  // Process message
+  processMessage(JSON.parse(message.value.toString()));
+});
+```
+
+---
+
+## trackTransaction
+
+```typescript
+dataStreamsCheckpointer.trackTransaction(
+  transactionId: string,
+  checkpointName: string,
+  span?: Span | null
+): void
+```
+
+Records a transaction ID at a named checkpoint without pathway propagation. Tags the active span (or the provided span) with `dsm.transaction.id` and `dsm.transaction.checkpoint`. Use this to correlate end-to-end transactions across multiple pipeline stages.
+
+### Parameters
+
+<ParamField path="transactionId" type="string" required>
+  A unique transaction identifier. Truncated to 255 UTF-8 bytes.
+</ParamField>
+
+<ParamField path="checkpointName" type="string" required>
+  A logical checkpoint name. Should be stable across process restarts (assigned a 1-byte ID per process lifetime).
+</ParamField>
+
+<ParamField path="span" type="Span | null">
+  The span to tag. Defaults to the currently active span. Pass `null` to explicitly use no span.
+</ParamField>
+
+### Example
+
+```javascript
+// Track a specific step in an order processing pipeline
+dataStreamsCheckpointer.trackTransaction(
+  order.id,
+  'payment-processed'
+);
+```
+
+---
+
+## Kafka producer/consumer example
+
+A complete example using kafkajs with manual DSM checkpoints:
+
+```javascript
+const tracer = require('dd-trace').init({ dsmEnabled: true });
+const { dataStreamsCheckpointer } = tracer;
+const { Kafka } = require('kafkajs');
+
+const kafka = new Kafka({ brokers: ['localhost:9092'] });
+
+// Producer
+async function produceOrder(order) {
+  const producer = kafka.producer();
+  await producer.connect();
+
+  const carrier = { headers: {} };
+  dataStreamsCheckpointer.setProduceCheckpoint('kafka', 'orders', carrier);
+
+  await producer.send({
+    topic: 'orders',
+    messages: [{
+      key: order.id,
+      value: JSON.stringify(order),
+      headers: carrier.headers,
+    }],
+  });
+
+  await producer.disconnect();
+}
+
+// Consumer
+async function consumeOrders() {
+  const consumer = kafka.consumer({ groupId: 'order-processor' });
+  await consumer.connect();
+  await consumer.subscribe({ topic: 'orders' });
+
+  await consumer.run({
+    eachMessage: async ({ topic, message }) => {
+      const carrier = { headers: message.headers };
+      dataStreamsCheckpointer.setConsumeCheckpoint('kafka', topic, carrier);
+
+      const order = JSON.parse(message.value.toString());
+      await processOrder(order);
+    },
+  });
+}
+```

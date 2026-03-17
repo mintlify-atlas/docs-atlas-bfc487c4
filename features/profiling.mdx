@@ -1,0 +1,91 @@
+---
+title: "Continuous profiling"
+description: "Collect CPU, wall time, and heap profiles from your Node.js application and correlate them with traces in Datadog."
+keywords: ["profiling", "cpu profiling", "heap profiling", "continuous profiling", "dd-trace"]
+---
+
+Continuous profiling collects performance data from your running application—CPU usage, wall time, and heap allocations—and sends it to Datadog without requiring a restart or code change. Profiles are linked to traces, so you can navigate from a slow span directly to the code that caused it.
+
+## What gets collected
+
+<CardGroup cols={2}>
+  <Card title="Wall time" icon="clock">
+    Tracks total elapsed time per function, including time waiting on I/O. Useful for identifying latency bottlenecks.
+  </Card>
+  <Card title="CPU time" icon="microchip">
+    Captures stack traces at ~99 Hz to show where your process actually spends CPU cycles.
+  </Card>
+  <Card title="Heap allocations" icon="database">
+    Samples memory allocations to show which code paths allocate the most objects.
+  </Card>
+  <Card title="Heap live objects" icon="circle-dot">
+    Shows objects that survive GC cycles, helping identify memory leaks.
+  </Card>
+</CardGroup>
+
+## Enable profiling
+
+<Tabs>
+  <Tab title="Environment variable">
+    Set the environment variable before starting your application:
+
+    ```bash
+    DD_PROFILING_ENABLED=true node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    Pass `profiling: true` to `tracer.init()`. This must be the first thing your application imports:
+
+    ```javascript
+    const tracer = require('dd-trace').init({
+      profiling: true,
+    })
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  The profiler must be enabled before any other modules are loaded. Place the `tracer.init()` call at the very top of your application entry point.
+</Note>
+
+## How it works
+
+### Wall time and CPU profiling
+
+The wall profiler (`WallProfiler`) captures a stack trace at approximately 99 samples per second. Each sample records the call stack at that instant, so functions that appear frequently are the ones consuming the most time.
+
+CPU profiling is enabled by default on Linux and macOS. On Windows, it requires sampling contexts which are not available, so it is disabled by default.
+
+### Heap profiling
+
+The heap profiler (`SpaceProfiler`) samples memory allocations. By default it samples one allocation per 512 KB allocated (`heapSamplingInterval`). The profile shows both live objects (surviving GC) and total allocated bytes.
+
+### Code hotspots and endpoint profiling
+
+When APM tracing is also enabled, the profiler can correlate profiles with trace spans:
+
+- **Code hotspots**: links profile samples to the active span at the time of the sample, letting you see which functions ran inside a given trace.
+- **Endpoint collection**: aggregates profile data per HTTP endpoint so you can compare the cost of each route.
+
+Both features are enabled by default on Linux and macOS and require sampling context support.
+
+## Profile upload
+
+Profiles are collected over a 65-second window (configurable via `DD_PROFILING_UPLOAD_PERIOD`) and uploaded to the Datadog Agent. The agent must be running and reachable at the configured host and port.
+
+## Environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `DD_PROFILING_ENABLED` | `false` | Enable or disable the profiler. |
+| `DD_PROFILING_WALLTIME_ENABLED` | `true` | Enable wall time profiling. |
+| `DD_PROFILING_CPU_ENABLED` | `true` (Linux/macOS) | Enable CPU time profiling. |
+| `DD_PROFILING_HEAP_ENABLED` | `true` | Enable heap allocation profiling. |
+| `DD_PROFILING_UPLOAD_PERIOD` | `65` | Profile collection interval in seconds. |
+| `DD_PROFILING_ENDPOINT_COLLECTION_ENABLED` | `true` (Linux/macOS) | Enable per-endpoint profiling. |
+| `DD_PROFILING_CODEHOTSPOTS_ENABLED` | `true` (Linux/macOS) | Enable code hotspot linking. |
+| `DD_PROFILING_HEAP_SAMPLING_INTERVAL` | `524288` | Bytes between heap samples (512 KB). |
+
+## View profiles in Datadog
+
+Once profiling is enabled and data is flowing, open [Datadog Continuous Profiler](https://app.datadoghq.com/profiling) to see flamegraphs and top lists. Use the **Code Hotspots** tab within a trace to jump from a slow span to the profiled function.

@@ -1,0 +1,340 @@
+---
+title: "Manual instrumentation"
+description: "Create custom spans for code paths that automatic instrumentation does not cover."
+keywords: ["manual instrumentation", "custom spans", "tracer.trace", "tracer.wrap", "startSpan"]
+---
+
+Automatic instrumentation covers most library interactions, but internal business logic, background jobs, and other custom code paths require manual instrumentation. dd-trace provides three APIs for creating spans: `tracer.trace()`, `tracer.wrap()`, and `tracer.startSpan()`.
+
+## When to use manual instrumentation
+
+- Custom business logic that has no library to instrument
+- Background workers or scheduled tasks
+- Adding extra tags or metadata to existing auto-instrumented spans
+- Tracing code paths that cross service or module boundaries in non-standard ways
+
+## tracer.trace()
+
+`tracer.trace()` is the highest-level API. It creates a span, activates it on the current scope, and automatically finishes the span when the wrapped function returns, resolves (Promise), or calls its done callback.
+
+### Signature
+
+```typescript
+tracer.trace<T>(
+  name: string,
+  options: TraceOptions & SpanOptions,
+  fn: (span: Span, done?: (error?: Error) => void) => T
+): T
+```
+
+### Options
+
+| Option | Type | Description |
+|---|---|---|
+| `service` | `string` | Override the service name for this span |
+| `resource` | `string` | Resource name (e.g., route, SQL query) |
+| `type` | `string` | Span type (`web`, `db`, `cache`, `worker`) |
+| `tags` | `object` | Key/value tags to set on the span |
+| `childOf` | `Span \| SpanContext \| null` | Explicit parent. Pass `null` to force a root span |
+| `measured` | `boolean` | Whether to compute metrics for this span |
+
+### Synchronous function
+
+```javascript
+const tracer = require('dd-trace')
+
+function processOrder(orderId) {
+  return tracer.trace('order.process', {
+    service: 'orders',
+    resource: orderId,
+    tags: { 'order.id': orderId },
+  }, (span) => {
+    // span is automatically finished when this function returns
+    const result = doProcessing(orderId)
+    span.setTag('order.status', result.status)
+    return result
+  })
+}
+```
+
+### Async / Promise
+
+When the wrapped function returns a Promise, the span finishes when the promise settles. If the promise rejects, the span is automatically marked as an error.
+
+```javascript
+async function fetchUser(userId) {
+  return tracer.trace('user.fetch', {
+    service: 'users',
+    resource: `GET /users/${userId}`,
+    tags: { 'user.id': userId },
+  }, async (span) => {
+    const user = await db.query('SELECT * FROM users WHERE id = $1', [userId])
+    span.setTag('user.found', user != null)
+    return user
+  })
+}
+```
+
+### Callback-based function
+
+When the wrapped function accepts a second `done` parameter, the span finishes when `done()` is called. Pass an `Error` to `done()` to mark the span as failed.
+
+```javascript
+function readFile(path, callback) {
+  tracer.trace('file.read', { resource: path }, (span, done) => {
+    fs.readFile(path, (err, data) => {
+      done(err)
+      callback(err, data)
+    })
+  })
+}
+```
+
+### TypeScript example
+
+```typescript
+import tracer from 'dd-trace'
+
+async function computeReport(reportId: string): Promise<Report> {
+  return tracer.trace<Promise<Report>>(
+    'report.compute',
+    {
+      service: 'reporting',
+      resource: reportId,
+      tags: { 'report.id': reportId },
+    },
+    async (span) => {
+      const data = await fetchData(reportId)
+      span.setTag('report.rows', data.length)
+      return buildReport(data)
+    }
+  )
+}
+```
+
+## tracer.wrap()
+
+`tracer.wrap()` permanently wraps a function so every call creates a new span. It is useful when you want to instrument a function at definition time rather than at each call site.
+
+### Signature
+
+```typescript
+tracer.wrap<T>(name: string, options: TraceOptions & SpanOptions, fn: T): T
+tracer.wrap<T>(name: string, options: (args) => TraceOptions & SpanOptions, fn: T): T
+```
+
+### Basic usage
+
+```javascript
+const tracer = require('dd-trace')
+
+const processPayment = tracer.wrap('payment.process', {
+  service: 'billing',
+  type: 'worker',
+}, async function processPayment(paymentId) {
+  // A span is created and activated on every call
+  return await chargeCustomer(paymentId)
+})
+
+// Each call automatically creates a span
+await processPayment('pay_123')
+```
+
+### Dynamic options
+
+Pass a function as `options` to compute span metadata from the function's arguments:
+
+```javascript
+const handleRequest = tracer.wrap(
+  'request.handle',
+  (req) => ({
+    resource: `${req.method} ${req.path}`,
+    tags: { 'http.method': req.method },
+  }),
+  function handleRequest(req, res) {
+    // ...
+  }
+)
+```
+
+## tracer.startSpan()
+
+`tracer.startSpan()` is the low-level API. It creates a span but does **not** activate it or finish it automatically. You are responsible for both activating the span (if needed) and calling `span.finish()`.
+
+Use this API when you need fine-grained control over span lifetime or want to create spans that outlive the current async context.
+
+### Creating and finishing a span
+
+```javascript
+const tracer = require('dd-trace')
+
+const span = tracer.startSpan('background.job', {
+  tags: { 'job.type': 'email-digest' },
+})
+
+try {
+  await sendEmailDigests()
+} catch (err) {
+  span.setTag('error', err)
+} finally {
+  span.finish()
+}
+```
+
+### Span methods
+
+```javascript
+// Set a single tag
+span.setTag('user.id', userId)
+
+// Set multiple tags at once
+span.addTags({
+   'http.status_code': 200,
+   'http.url': req.url,
+   'custom.key': 'value',
+})
+
+// Change the operation name
+span.setOperationName('new.operation.name')
+
+// Finish the span (required — forgetting this leaks memory)
+span.finish()
+```
+
+### Explicit parent span
+
+```javascript
+const parent = tracer.startSpan('parent.operation')
+
+const child = tracer.startSpan('child.operation', {
+  childOf: parent,
+})
+
+child.finish()
+parent.finish()
+```
+
+Pass `childOf: null` to create a root span that has no parent, even when one exists in the active context:
+
+```javascript
+const rootSpan = tracer.startSpan('isolated.operation', {
+  childOf: null,
+})
+```
+
+## Error handling
+
+dd-trace automatically marks spans as errors when an exception propagates out of a `tracer.trace()` callback or a promise rejects. For manual error marking, set the `error` tag directly.
+
+### Setting error tags manually
+
+```javascript
+const span = tracer.startSpan('db.query')
+
+try {
+  await runQuery(sql)
+} catch (err) {
+  // Set the error on the span
+  span.setTag('error', err)
+
+  // Or set individual error fields
+  span.addTags({
+    'error.type': err.name,
+    'error.msg': err.message,
+    'error.stack': err.stack,
+  })
+
+  throw err
+} finally {
+  span.finish()
+}
+```
+
+### Error handling with tracer.trace()
+
+```javascript
+// Errors from the callback are automatically propagated to the span
+tracer.trace('risky.operation', {}, async (span) => {
+  // If this throws, the span is automatically marked with the error
+  await riskyDatabaseCall()
+})
+```
+
+## Accessing the active span
+
+Use `tracer.scope().active()` to retrieve the span that is currently active in the async context.
+
+```javascript
+const tracer = require('dd-trace')
+
+function addUserTag(userId) {
+  const span = tracer.scope().active()
+  if (span) {
+    span.setTag('user.id', userId)
+  }
+}
+```
+
+This is useful for enriching auto-instrumented spans (such as an Express request span) with application-level data, without creating a new span.
+
+## Activating a span
+
+By default, `tracer.startSpan()` does not change what `tracer.scope().active()` returns. Use `tracer.scope().activate()` to make a span the active one for a given function:
+
+```javascript
+const tracer = require('dd-trace')
+
+const span = tracer.startSpan('async.work')
+
+// The span is now the active span inside this callback
+tracer.scope().activate(span, () => {
+  // tracer.scope().active() === span
+  doWork()
+  span.finish()
+})
+```
+
+Alternatively, use `tracer.trace()` which handles activation automatically.
+
+## Binding async callbacks
+
+When passing callbacks across async boundaries, use `tracer.scope().bind()` to ensure the correct span context propagates:
+
+```javascript
+const tracer = require('dd-trace')
+
+const span = tracer.startSpan('deferred.work')
+const boundCallback = tracer.scope().bind(function () {
+  // span is the active span inside here
+  doWork()
+  span.finish()
+}, span)
+
+setTimeout(boundCallback, 1000)
+```
+
+## Combining manual and automatic instrumentation
+
+Manual spans are children of whatever span is currently active. This means they appear nested inside auto-instrumented request or database spans automatically.
+
+```javascript
+const express = require('express')
+const tracer = require('dd-trace')
+
+const app = express()
+
+app.post('/orders', async (req, res) => {
+  // The express plugin creates a parent span automatically.
+  // This child span is nested under it.
+  await tracer.trace('orders.validate', async (span) => {
+    const valid = await validateOrder(req.body)
+    span.setTag('order.valid', valid)
+  })
+
+  await tracer.trace('orders.persist', async (span) => {
+    const order = await db.save(req.body)
+    span.setTag('order.id', order.id)
+    res.json(order)
+  })
+})
+```

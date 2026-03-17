@@ -1,0 +1,170 @@
+---
+title: "Integrations overview"
+description: "How the dd-trace plugin system works, and a reference of all available integrations."
+keywords: ["dd-trace", "plugins", "integrations", "auto-instrumentation", "tracer.use"]
+---
+
+dd-trace automatically instruments popular Node.js libraries and frameworks through a plugin system. Each integration has a corresponding plugin that is enabled by default — no code changes are required to start capturing spans from supported libraries.
+
+## How the plugin system works
+
+When you call `require('dd-trace').init()`, the tracer patches all supported libraries that are loaded in your process. Each plugin:
+
+- Wraps the library's key functions to start and finish spans automatically
+- Tags spans with relevant metadata (method, resource, status codes, etc.)
+- Propagates trace context across service boundaries
+
+All built-in plugins are **enabled by default**.
+
+## Configuring a plugin
+
+Use `tracer.use(pluginName, options)` to configure a specific plugin. Call this after `init()`, or pass plugin configuration inline.
+
+```javascript
+const tracer = require('dd-trace').init()
+
+// Configure a single plugin
+tracer.use('pg', {
+  service: 'my-postgres',
+  dbmPropagationMode: 'full'
+})
+
+// Configure multiple plugins at init time
+const tracer = require('dd-trace').init({
+  // plugins: false  // disables ALL built-in plugins
+})
+```
+
+## Disabling a plugin
+
+Pass `false` as the options argument to disable a specific plugin:
+
+```javascript
+const tracer = require('dd-trace').init()
+
+// Disable a single plugin
+tracer.use('fs', false)
+```
+
+To disable all built-in plugins at startup, pass `plugins: false` in the `init()` options:
+
+```javascript
+const tracer = require('dd-trace').init({
+  plugins: false
+})
+
+// Then selectively enable only what you need
+tracer.use('express', { service: 'my-api' })
+tracer.use('pg', { service: 'my-db' })
+```
+
+## Common plugin options
+
+All plugins inherit from a shared base interface. These options apply to every plugin unless noted otherwise.
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `service` | `string` | tracer service name | Override the service name for spans created by this plugin. |
+| `enabled` | `boolean` | `true` | Whether to enable the plugin. |
+| `measured` | `boolean` | — | Whether to submit this span as a metric. |
+
+HTTP-based plugins (web frameworks and HTTP clients) have additional shared options:
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `headers` | `string[]` | `[]` | Request headers to capture as span tags. |
+| `validateStatus` | `(code: number) => boolean` | `code => code < 500` | Determine whether a status code is an error. |
+| `allowlist` | `string \| RegExp \| Function \| Array` | `/^.*$/` | URLs or paths to instrument. |
+| `blocklist` | `string \| RegExp \| Function \| Array` | `[]` | URLs or paths to skip. |
+
+## All integrations
+
+<CardGroup cols={2}>
+  <Card title="Web frameworks" icon="globe" href="/integrations/web-frameworks">
+    Express, Fastify, Koa, Hapi, Next.js, Hono, Restify, Connect
+  </Card>
+  <Card title="Databases" icon="database" href="/integrations/databases">
+    PostgreSQL, MySQL, MongoDB, Redis, Elasticsearch, Cassandra, and more
+  </Card>
+  <Card title="Messaging" icon="message" href="/integrations/messaging">
+    Kafka, RabbitMQ, BullMQ, Google Pub/Sub, Azure Service Bus, and more
+  </Card>
+  <Card title="AI / ML" icon="brain" href="/integrations/ai-ml">
+    OpenAI, Anthropic, LangChain, LangGraph, AWS Bedrock, Vertex AI, and more
+  </Card>
+</CardGroup>
+
+## Integration reference table
+
+The table below lists every built-in plugin, the npm package it instruments, and its category.
+
+| Plugin name | Package | Category |
+|-------------|---------|----------|
+| `aerospike` | `aerospike` | Database |
+| `ai` | `ai` (Vercel AI SDK) | AI/ML |
+| `amqp10` | `amqp10` | Messaging |
+| `amqplib` | `amqplib` | Messaging |
+| `anthropic` | `@anthropic-ai/sdk` | AI/ML |
+| `apollo` | `@apollo/gateway` | Web/GraphQL |
+| `avsc` | `avsc` | Messaging (schema) |
+| `aws-sdk` | `aws-sdk` / `@aws-sdk/client-*` | Cloud/Messaging/AI |
+| `azure-event-hubs` | `@azure/event-hubs` | Messaging |
+| `azure-functions` | `@azure/functions` | Web |
+| `azure-service-bus` | `@azure/service-bus` | Messaging |
+| `azure-durable-functions` | `durable-functions` | Web |
+| `bullmq` | `bullmq` | Messaging |
+| `bunyan` | `bunyan` | Logging |
+| `cassandra-driver` | `cassandra-driver` | Database |
+| `child_process` | `child_process` (Node.js built-in) | System |
+| `confluentinc-kafka-javascript` | `@confluentinc/kafka-javascript` | Messaging |
+| `connect` | `connect` | Web |
+| `couchbase` | `couchbase` | Database |
+| `dns` | `dns` (Node.js built-in) | Network |
+| `elasticsearch` | `@elastic/elasticsearch` | Database |
+| `express` | `express` | Web |
+| `fastify` | `fastify` | Web |
+| `fetch` | `fetch` (Node.js built-in) | HTTP Client |
+| `find-my-way` | `find-my-way` | Web (router) |
+| `fs` | `fs` (Node.js built-in) | System |
+| `generic-pool` | `generic-pool` | Database |
+| `google-cloud-pubsub` | `@google-cloud/pubsub` | Messaging |
+| `google-cloud-vertexai` | `@google-cloud/vertexai` | AI/ML |
+| `google-genai` | `@google/genai` | AI/ML |
+| `graphql` | `graphql` | Web/GraphQL |
+| `grpc` | `@grpc/grpc-js` | RPC |
+| `hapi` | `@hapi/hapi` | Web |
+| `hono` | `hono` | Web |
+| `http` | `http` / `https` (Node.js built-in) | HTTP |
+| `http2` | `http2` (Node.js built-in) | HTTP |
+| `ioredis` | `ioredis` | Database |
+| `iovalkey` | `iovalkey` | Database |
+| `kafkajs` | `kafkajs` | Messaging |
+| `knex` | `knex` | Database (ORM) |
+| `koa` | `koa` | Web |
+| `langchain` | `langchain` / `@langchain/core` | AI/ML |
+| `langgraph` | `@langchain/langgraph` | AI/ML |
+| `mariadb` | `mariadb` | Database |
+| `memcached` | `memcached` | Database |
+| `moleculer` | `moleculer` | Microservices |
+| `mongodb-core` | `mongodb` | Database |
+| `mongoose` | `mongoose` | Database (ORM) |
+| `mysql` | `mysql` | Database |
+| `mysql2` | `mysql2` | Database |
+| `net` | `net` (Node.js built-in) | Network |
+| `next` | `next` | Web |
+| `openai` | `openai` | AI/ML |
+| `opensearch` | `@opensearch-project/opensearch` | Database |
+| `oracledb` | `oracledb` | Database |
+| `pg` | `pg` | Database |
+| `pino` | `pino` | Logging |
+| `prisma` | `@prisma/client` | Database (ORM) |
+| `protobufjs` | `protobufjs` | Messaging (schema) |
+| `redis` | `redis` | Database |
+| `restify` | `restify` | Web |
+| `rhea` | `rhea` | Messaging |
+| `router` | `router` | Web (router) |
+| `sharedb` | `sharedb` | Database |
+| `tedious` | `tedious` | Database |
+| `undici` | `undici` | HTTP Client |
+| `winston` | `winston` | Logging |
+| `ws` | `ws` | WebSocket |

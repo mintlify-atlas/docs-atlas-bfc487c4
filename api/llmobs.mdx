@@ -1,0 +1,549 @@
+---
+title: "LLM Observability SDK"
+description: "Reference for the tracer.llmobs namespace — manual instrumentation for LLM and AI pipelines."
+---
+
+The `tracer.llmobs` namespace provides the LLM Observability SDK for tracing LLM calls, AI pipelines, and related operations.
+
+<Note>
+  LLM Observability must be enabled before these methods have any effect. Enable it programmatically or set `DD_LLMOBS_ENABLED=true`.
+</Note>
+
+```javascript
+const tracer = require('dd-trace').init({
+  llmobs: {
+    mlApp: 'my-ai-app',
+  },
+});
+const { llmobs } = tracer;
+```
+
+---
+
+## enable
+
+```typescript
+llmobs.enable(options: LLMObsEnableOptions): void
+```
+
+Enables LLM Observability programmatically. Can be called instead of configuring it through `TracerOptions`.
+
+<Note>
+  The `DD_LLMOBS_ENABLED` environment variable takes precedence over programmatic configuration.
+</Note>
+
+### Parameters
+
+<ParamField path="options" type="LLMObsEnableOptions" required>
+  <Expandable title="LLMObsEnableOptions properties">
+    <ParamField path="options.mlApp" type="string">
+      The name of your ML application. Env var: `DD_LLMOBS_ML_APP`.
+    </ParamField>
+
+    <ParamField path="options.agentlessEnabled" type="boolean">
+      Set to `true` to send data directly without a Datadog Agent. Env var: `DD_LLMOBS_AGENTLESS_ENABLED`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+---
+
+## disable
+
+```typescript
+llmobs.disable(): void
+```
+
+Disables LLM Observability tracing.
+
+---
+
+## enabled
+
+```typescript
+llmobs.enabled: boolean
+```
+
+Read-only property. `true` when LLM Observability is currently enabled.
+
+---
+
+## trace
+
+```typescript
+llmobs.trace<T>(
+  options: LLMObsNamedSpanOptions,
+  fn: (span: Span, done: (error?: Error) => void) => T
+): T
+```
+
+Instruments a function with an LLM Observability span. The span is automatically activated and finished when the function completes (promise resolution, `done` callback, or synchronous return).
+
+### Parameters
+
+<ParamField path="options" type="LLMObsNamedSpanOptions" required>
+  Span configuration.
+
+  <Expandable title="LLMObsNamedSpanOptions properties">
+    <ParamField path="options.name" type="string" required>
+      The name of the traced operation.
+    </ParamField>
+
+    <ParamField path="options.kind" type="spanKind" required>
+      The LLM Observability span kind. One of: `'llm'`, `'chat'` (not a valid kind — use `'llm'`), `'tool'`, `'agent'`, `'workflow'`, `'retrieval'`, `'embedding'`.
+
+      Valid values: `'agent' | 'workflow' | 'task' | 'tool' | 'retrieval' | 'embedding' | 'llm'`
+    </ParamField>
+
+    <ParamField path="options.sessionId" type="string">
+      The user session ID for session tracking.
+    </ParamField>
+
+    <ParamField path="options.mlApp" type="string">
+      The ML application name. Overrides the default set during `enable()`. Env var: `DD_LLMOBS_ML_APP`.
+    </ParamField>
+
+    <ParamField path="options.modelName" type="string">
+      The name of the LLM or embedding model. Only used on `'llm'` and `'embedding'` spans.
+    </ParamField>
+
+    <ParamField path="options.modelProvider" type="string">
+      The model provider name (e.g., `'openai'`, `'anthropic'`). Defaults to `'custom'` on `'llm'` and `'embedding'` spans.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The function to instrument. Receives the active `Span` and an optional `done` callback.
+</ParamField>
+
+### Returns
+
+The return value of `fn`.
+
+### Example
+
+```javascript
+const response = await llmobs.trace(
+  { kind: 'llm', name: 'openai.chat', modelName: 'gpt-4o', modelProvider: 'openai' },
+  async (span) => {
+    const result = await openai.chat.completions.create({
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: 'Hello' }],
+    });
+
+    llmobs.annotate(span, {
+      inputData: [{ role: 'user', content: 'Hello' }],
+      outputData: result.choices[0].message,
+      metrics: {
+        inputTokens: result.usage.prompt_tokens,
+        outputTokens: result.usage.completion_tokens,
+        totalTokens: result.usage.total_tokens,
+      },
+    });
+
+    return result;
+  }
+);
+```
+
+---
+
+## wrap
+
+```typescript
+llmobs.wrap<T>(options: LLMObsNamelessSpanOptions, fn: T): T
+```
+
+Wraps a function to automatically create an LLM Observability span each time it is called. Equivalent to `trace()` but returns a reusable wrapped function rather than executing immediately.
+
+### Parameters
+
+<ParamField path="options" type="LLMObsNamelessSpanOptions" required>
+  Same options as `trace()` except `name` is optional (defaults to the function name if not provided).
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The function to wrap.
+</ParamField>
+
+### Returns
+
+A wrapped version of `fn` with the same signature.
+
+### Example
+
+```javascript
+const tracedGenerate = llmobs.wrap(
+  { kind: 'llm', modelName: 'gpt-4o', modelProvider: 'openai' },
+  async function generate(prompt) {
+    const result = await openai.chat.completions.create({
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: prompt }],
+    });
+    return result.choices[0].message.content;
+  }
+);
+
+// Every call creates a span automatically
+const answer = await tracedGenerate('What is 2+2?');
+```
+
+---
+
+## annotate
+
+```typescript
+llmobs.annotate(options: AnnotationOptions): void
+llmobs.annotate(span: Span | undefined, options: AnnotationOptions): void
+```
+
+Sets inputs, outputs, tags, metadata, and metrics on an LLM Observability span. Except for `tags` (which are merged), this overwrites existing values for the provided fields.
+
+### Parameters
+
+<ParamField path="span" type="Span">
+  The span to annotate. Defaults to the currently active LLM Observability span if omitted.
+</ParamField>
+
+<ParamField path="options" type="AnnotationOptions" required>
+  <Expandable title="AnnotationOptions properties">
+    <ParamField path="options.inputData" type="string | Message | Message[] | Document | Document[] | object">
+      Input data for the span. The accepted types depend on span kind:
+      - **`llm` spans**: a string, `{ content, role? }`, or an array of such objects.
+      - **`embedding` spans**: a string, list of strings, or `{ text, ... }` objects.
+      - **Other spans**: any JSON-serializable value.
+    </ParamField>
+
+    <ParamField path="options.outputData" type="string | Message | Message[] | Document | Document[] | object">
+      Output data for the span. The accepted types depend on span kind:
+      - **`llm` spans**: a string or `{ content, role? }` message.
+      - **`retrieval` spans**: `{ name?, id?, text?, score? }` objects.
+      - **Other spans**: any JSON-serializable value.
+    </ParamField>
+
+    <ParamField path="options.metadata" type="object">
+      JSON-serializable key-value pairs with context about the operation (e.g., `{ temperature: 0.7, max_tokens: 1000 }`).
+    </ParamField>
+
+    <ParamField path="options.metrics" type="object">
+      Numeric key-value metrics. Commonly used keys: `inputTokens`, `outputTokens`, `totalTokens`.
+    </ParamField>
+
+    <ParamField path="options.tags" type="object">
+      Key-value tag pairs. Tags are merged with any existing tags on the span.
+    </ParamField>
+
+    <ParamField path="options.prompt" type="Prompt">
+      A prompt template object. Only used on `'llm'` spans.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Example
+
+```javascript
+llmobs.trace({ kind: 'llm', name: 'chat', modelName: 'gpt-4o', modelProvider: 'openai' }, (span) => {
+  const response = callLLM(messages);
+
+  llmobs.annotate(span, {
+    inputData: [
+      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'user', content: 'Summarize this document.' },
+    ],
+    outputData: { role: 'assistant', content: response.text },
+    metadata: { temperature: 0.7 },
+    metrics: { inputTokens: 120, outputTokens: 45, totalTokens: 165 },
+    tags: { environment: 'production' },
+  });
+});
+```
+
+---
+
+## exportSpan
+
+```typescript
+llmobs.exportSpan(span?: Span): ExportedLLMObsSpan
+```
+
+Returns the trace and span IDs for a given LLM Observability span, suitable for use with `submitEvaluation()`.
+
+### Parameters
+
+<ParamField path="span" type="Span">
+  The span to export. Defaults to the currently active LLM Observability span.
+</ParamField>
+
+### Returns
+
+<ResponseField name="exported" type="ExportedLLMObsSpan">
+  <Expandable title="ExportedLLMObsSpan properties">
+    <ResponseField name="traceId" type="string">
+      Trace ID associated with the span.
+    </ResponseField>
+    <ResponseField name="spanId" type="string">
+      Span ID associated with the span.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```javascript
+const spanRef = llmobs.exportSpan(span);
+console.log(spanRef); // { traceId: '...', spanId: '...' }
+
+// Use with submitEvaluation
+llmobs.submitEvaluation(spanRef, {
+  label: 'answer_relevance',
+  metricType: 'score',
+  value: 0.92,
+});
+```
+
+---
+
+## submitEvaluation
+
+```typescript
+llmobs.submitEvaluation(
+  spanContext: ExportedLLMObsSpan,
+  options: EvaluationOptions
+): void
+```
+
+Submits a custom evaluation metric for a span. Evaluations appear in the LLM Observability UI.
+
+### Parameters
+
+<ParamField path="spanContext" type="ExportedLLMObsSpan" required>
+  The span reference returned by `exportSpan()`.
+</ParamField>
+
+<ParamField path="options" type="EvaluationOptions" required>
+  <Expandable title="EvaluationOptions properties">
+    <ParamField path="options.label" type="string" required>
+      The name of the evaluation metric.
+    </ParamField>
+
+    <ParamField path="options.metricType" type="'categorical' | 'score' | 'boolean' | 'json'" required>
+      The type of evaluation metric.
+    </ParamField>
+
+    <ParamField path="options.value" type="string | number | boolean | object" required>
+      The metric value. Must match the `metricType`: string for `'categorical'`, number for `'score'`, boolean for `'boolean'`, object for `'json'`.
+    </ParamField>
+
+    <ParamField path="options.tags" type="object">
+      Key-value tags to attach to the evaluation.
+    </ParamField>
+
+    <ParamField path="options.mlApp" type="string">
+      Override the ML application name for this evaluation.
+    </ParamField>
+
+    <ParamField path="options.timestampMs" type="number">
+      Timestamp in milliseconds when the evaluation result was generated.
+    </ParamField>
+
+    <ParamField path="options.reasoning" type="string">
+      Human-readable reasoning for the evaluation result.
+    </ParamField>
+
+    <ParamField path="options.assessment" type="'pass' | 'fail'">
+      Whether the evaluation passed or failed.
+    </ParamField>
+
+    <ParamField path="options.metadata" type="object">
+      Arbitrary JSON data associated with the evaluation.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+---
+
+## flush
+
+```typescript
+llmobs.flush(): void
+```
+
+Forces export of any buffered LLM Observability spans and evaluation metrics. Useful in short-lived processes (e.g., scripts, serverless functions) to ensure all data is sent before the process exits.
+
+### Example
+
+```javascript
+async function runBatchJob() {
+  for (const item of items) {
+    await processItem(item);
+  }
+
+  // Ensure all spans are exported before process exits
+  llmobs.flush();
+}
+```
+
+---
+
+## annotationContext
+
+```typescript
+llmobs.annotationContext<T>(
+  options: AnnotationContextOptions,
+  fn: () => T
+): T
+```
+
+Applies annotation context (tags, name, prompt) to all LLM Observability spans — including auto-instrumented ones — created within the provided callback.
+
+### Parameters
+
+<ParamField path="options" type="AnnotationContextOptions" required>
+  <Expandable title="AnnotationContextOptions properties">
+    <ParamField path="options.tags" type="object">
+      Key-value tags to set on all spans within the context.
+    </ParamField>
+
+    <ParamField path="options.name" type="string">
+      Override the span name for all spans within the context.
+    </ParamField>
+
+    <ParamField path="options.prompt" type="Prompt">
+      A prompt object to associate with `llm` spans in the context.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The callback during which the annotation context is active.
+</ParamField>
+
+### Returns
+
+The return value of `fn`.
+
+---
+
+## routingContext
+
+```typescript
+llmobs.routingContext<T>(
+  options: RoutingContextOptions,
+  fn: () => T
+): T
+```
+
+Executes a function with all LLM Observability spans directed to a specific Datadog organization.
+
+### Parameters
+
+<ParamField path="options" type="RoutingContextOptions" required>
+  <Expandable title="RoutingContextOptions properties">
+    <ParamField path="options.ddApiKey" type="string" required>
+      The Datadog API key for the target organization.
+    </ParamField>
+
+    <ParamField path="options.ddSite" type="string">
+      The Datadog site for the target organization (e.g., `'datadoghq.eu'`).
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The callback during which spans are routed to the specified organization.
+</ParamField>
+
+---
+
+## registerProcessor
+
+```typescript
+llmobs.registerProcessor(
+  processor: (span: LLMObservabilitySpan) => LLMObservabilitySpan | null
+): void
+```
+
+Registers a processor function called on each LLM Observability span before it is sent. Use this to modify or redact span data. Return `null` to drop the span entirely.
+
+<Warning>
+  Only one processor can be registered at a time. Calling `registerProcessor` when a processor is already registered throws an `Error`.
+</Warning>
+
+### Parameters
+
+<ParamField path="processor" type="function" required>
+  A function that receives an `LLMObservabilitySpan` and returns the modified span or `null` to omit it.
+</ParamField>
+
+### Example
+
+```javascript
+llmobs.registerProcessor((span) => {
+  // Redact PII from inputs
+  span.input.forEach((msg) => {
+    msg.content = redactPII(msg.content);
+  });
+  return span;
+});
+```
+
+---
+
+## deregisterProcessor
+
+```typescript
+llmobs.deregisterProcessor(): void
+```
+
+Deregisters the currently registered span processor.
+
+---
+
+## Span kinds
+
+| Kind | Description |
+|---|---|
+| `'llm'` | A call to a language model. Use with `modelName` and `modelProvider`. |
+| `'embedding'` | A call to an embedding model. Use with `modelName` and `modelProvider`. |
+| `'retrieval'` | A document retrieval step (e.g., vector DB lookup). |
+| `'tool'` | A tool or function call invoked by an LLM. |
+| `'task'` | A generic processing step in a pipeline. |
+| `'agent'` | An autonomous agent that orchestrates other spans. |
+| `'workflow'` | A top-level workflow containing other LLM Observability spans. |
+
+---
+
+## Message format
+
+Used in `inputData` and `outputData` for `'llm'` spans.
+
+<ResponseField name="content" type="string" required>
+  The text content of the message.
+</ResponseField>
+
+<ResponseField name="role" type="string">
+  The message role (e.g., `'system'`, `'user'`, `'assistant'`).
+</ResponseField>
+
+<ResponseField name="toolCalls" type="ToolCall[]">
+  Tool calls associated with the message.
+
+  <Expandable title="ToolCall properties">
+    <ResponseField name="name" type="string">Name of the tool.</ResponseField>
+    <ResponseField name="arguments" type="object">Arguments passed to the tool.</ResponseField>
+    <ResponseField name="toolId" type="string">The tool call ID.</ResponseField>
+    <ResponseField name="type" type="string">The tool type.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+---
+
+## Document format
+
+Used in `inputData` and `outputData` for `'retrieval'` and `'embedding'` spans.
+
+<ResponseField name="text" type="string">Document text content.</ResponseField>
+<ResponseField name="name" type="string">Document name or title.</ResponseField>
+<ResponseField name="id" type="string">Document identifier.</ResponseField>
+<ResponseField name="score" type="number">Retrieval relevance score.</ResponseField>

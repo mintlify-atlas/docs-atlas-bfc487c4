@@ -1,0 +1,203 @@
+---
+title: "Sampling configuration"
+description: "Control which traces are collected and at what rate using head-based sampling, sampling rules, and span sampling."
+---
+
+Sampling lets you control the volume of traces sent to Datadog. dd-trace-js uses **head-based sampling**: the sampling decision is made at the start of a trace (at the root span) and propagated to all child spans and downstream services.
+
+<Note>
+  Sampling decisions affect ingestion costs and data completeness. Setting `sampleRate` to `1.0` keeps all traces; `0.0` drops all traces.
+</Note>
+
+## Global sample rate
+
+Set a single rate that applies to all traces. Values must be between `0.0` (drop everything) and `1.0` (keep everything).
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```shell
+    DD_TRACE_SAMPLE_RATE=0.5 node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      sampleRate: 0.5, // keep 50% of traces
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Rate limiting
+
+`rateLimit` caps the maximum number of traces per second that can be sampled across all rules. This prevents spikes from overwhelming your Agent or ingestion budget.
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```shell
+    DD_TRACE_RATE_LIMIT=200 node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      rateLimit: 200, // allow at most 200 sampled traces per second
+    })
+    ```
+  </Tab>
+</Tabs>
+
+<Tip>
+  When `rateLimit` is not set, the tracer defers the rate-limiting decision to the Datadog Agent.
+</Tip>
+
+## Sampling rules
+
+Sampling rules let you apply different sample rates to specific services or operation names. Rules are evaluated in order; the first match wins. Traces not matching any rule fall back to `sampleRate`.
+
+### `SamplingRule` fields
+
+<ParamField path="sampleRate" type="number" required>
+  The fraction of matching traces to keep. Must be between `0.0` and `1.0`.
+</ParamField>
+
+<ParamField path="service" type="string | RegExp">
+  A string or regular expression matched against the trace's service name. Omit to match all services.
+</ParamField>
+
+<ParamField path="name" type="string | RegExp">
+  A string or regular expression matched against the root span's operation name. Omit to match all operation names.
+</ParamField>
+
+### Example
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```shell
+    # JSON array — each rule needs service, name (both optional), and sampleRate
+    DD_TRACE_SAMPLING_RULES='[{"service":"checkout","sampleRate":1.0},{"service":"background-worker","sampleRate":0.1}]' node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      samplingRules: [
+        // Keep all checkout traces
+        { service: 'checkout', sampleRate: 1.0 },
+
+        // Keep 10% of background worker traces
+        { service: 'background-worker', sampleRate: 0.1 },
+
+        // Keep all traces for a specific operation (regex supported)
+        { name: /^http\.request$/, sampleRate: 0.25 },
+
+        // Catch-all for everything else
+        { sampleRate: 0.5 },
+      ],
+    })
+    ```
+  </Tab>
+</Tabs>
+
+## Span sampling rules
+
+Span sampling rules let you **ingest individual spans** even when the enclosing trace is dropped by head-based sampling. This is useful for keeping high-value operations (e.g. database queries, external HTTP calls) visible without retaining their full trace.
+
+### `SpanSamplingRule` fields
+
+<ParamField path="sampleRate" type="number">
+  The fraction of matching spans to keep. Defaults to `1.0` (always keep) if not specified.
+</ParamField>
+
+<ParamField path="maxPerSecond" type="number">
+  Maximum number of spans matching this rule allowed per second. No limit if not specified.
+</ParamField>
+
+<ParamField path="service" type="string">
+  A glob-style pattern matched against the span's service name. Omit to match all services.
+</ParamField>
+
+<ParamField path="name" type="string">
+  A glob-style pattern matched against the span's operation name. Omit to match all operation names.
+</ParamField>
+
+### Example
+
+<Tabs>
+  <Tab title="Environment variable">
+    ```shell
+    DD_SPAN_SAMPLING_RULES='[{"service":"checkout","name":"pg.query","sampleRate":1.0,"maxPerSecond":50}]' node server.js
+    ```
+
+    Alternatively, point to a rules file:
+
+    ```shell
+    DD_SPAN_SAMPLING_RULES_FILE=/etc/dd/span-sampling-rules.json node server.js
+    ```
+  </Tab>
+  <Tab title="Programmatic">
+    ```javascript
+    const tracer = require('dd-trace').init({
+      spanSamplingRules: [
+        {
+          service: 'checkout',
+          name: 'pg.query',
+          sampleRate: 1.0,   // always keep matching spans
+          maxPerSecond: 50,  // but cap at 50 per second
+        },
+      ],
+    })
+    ```
+  </Tab>
+</Tabs>
+
+<Warning>
+  Span sampling rules only apply to spans from traces that were **dropped** by the head-based sampler. If the trace is already kept, span sampling rules have no additional effect.
+</Warning>
+
+## Priority sampling values
+
+The tracer communicates sampling decisions to downstream services via the `x-datadog-sampling-priority` header. The numeric values have the following meanings:
+
+| Value | Constant | Set by | Description |
+|-------|----------|--------|-------------|
+| `-1` | `USER_REJECT` | User / rules | Explicitly drop this trace. |
+| `0` | `AUTO_REJECT` | Tracer / Agent | Automatically drop; no user override. |
+| `1` | `AUTO_KEEP` | Tracer / Agent | Automatically keep; no user override. |
+| `2` | `USER_KEEP` | User / rules | Explicitly keep this trace. Takes highest precedence. |
+
+You can override the priority on any span manually:
+
+```javascript
+const { priority } = require('dd-trace').lib
+
+// Force keep a specific trace (e.g. after detecting an error)
+span.setTag('_dd.manual.keep', true)
+
+// Force drop a specific trace (e.g. health-check noise)
+span.setTag('_dd.manual.drop', true)
+```
+
+## Combining global rate and rules
+
+Rules and the global `sampleRate` work together:
+
+1. `samplingRules` are evaluated first (first match wins).
+2. If no rule matches, `sampleRate` is applied.
+3. `rateLimit` is applied globally **after** the sample rate / rule decision, capping the total number of kept traces per second.
+
+```javascript
+const tracer = require('dd-trace').init({
+  // Keep all traces for critical paths
+  samplingRules: [
+    { service: 'payment-service', sampleRate: 1.0 },
+    { name: 'http.request', service: 'api-gateway', sampleRate: 0.5 },
+  ],
+
+  // Keep 10% of everything else
+  sampleRate: 0.1,
+
+  // But never exceed 500 sampled traces per second total
+  rateLimit: 500,
+})
+```

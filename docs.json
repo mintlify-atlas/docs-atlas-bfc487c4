@@ -1,122 +1,123 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "dd-trace-js",
+  "theme": "linden",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#7341af",
+    "light": "#baa0d7",
+    "dark": "#e4daef"
   },
   "favicon": "/favicon.svg",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/datadog/dd-trace-js"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/datadog/dd-trace-js"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "Documentation",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
-              "index",
+              "introduction",
               "quickstart",
-              "development"
+              "compatibility"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Configuration",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "configuration/overview",
+              "configuration/environment-variables",
+              "configuration/sampling"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Core Concepts",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "concepts/tracing",
+              "concepts/spans",
+              "concepts/context-propagation"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Instrumentation",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "instrumentation/automatic",
+              "instrumentation/manual",
+              "instrumentation/opentelemetry"
+            ]
+          },
+          {
+            "group": "Features",
+            "pages": [
+              "features/profiling",
+              "features/appsec",
+              "features/llm-observability",
+              "features/data-streams",
+              "features/dynamic-instrumentation",
+              "features/runtime-metrics"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/overview",
+              "integrations/web-frameworks",
+              "integrations/databases",
+              "integrations/messaging",
+              "integrations/ai-ml"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/esm-support",
+              "guides/serverless",
+              "guides/bundling",
+              "guides/log-injection",
+              "guides/migration"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "API Reference",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Tracer",
             "pages": [
-              "api-reference/introduction"
+              "api/tracer",
+              "api/span",
+              "api/span-context",
+              "api/scope"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Features",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "api/appsec",
+              "api/llmobs",
+              "api/dogstatsd",
+              "api/data-streams"
+            ]
+          },
+          {
+            "group": "Plugin Configuration",
+            "pages": [
+              "api/plugins"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

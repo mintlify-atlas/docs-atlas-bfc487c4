@@ -1,0 +1,150 @@
+---
+title: "ESM (ECMAScript Modules) support"
+description: "How to use dd-trace with ESM applications using --import, register(), or the experimental loader."
+keywords: ["esm", "ecmascript modules", "import", "loader", "mjs", "typescript"]
+---
+
+Node.js supports two module systems: CommonJS (CJS) and ECMAScript Modules (ESM). Most Node.js instrumentation libraries, including `dd-trace`, rely on intercepting `require()` calls. ESM uses `import` statements instead, which are resolved by a different mechanism and are hoisted before any module body executes. This means the standard `require()` hook approach does not work for ESM files.
+
+To instrument ESM applications, `dd-trace` must be loaded before any application modules are resolved. Three approaches are available depending on your Node.js version and use case.
+
+## Why ESM requires special handling
+
+In CommonJS, `require()` is a runtime function that can be wrapped or intercepted. In ESM, `import` statements are resolved statically at link time before execution begins. By the time your application code runs, all module bindings are already established.
+
+This means that placing `import 'dd-trace/init'` at the top of your ESM entry file is not sufficient — other modules may already be partially bound. The tracer must be registered as a loader or pre-module hook so Node.js passes instrumented module definitions to your application.
+
+## Approach 1: --import flag (recommended)
+
+The `--import` flag tells Node.js to execute a module before loading your application entry point. Use `dd-trace/initialize.mjs` with this flag:
+
+```bash
+node --import dd-trace/initialize.mjs app.mjs
+```
+
+This is the recommended approach for Node.js 18.19.0 and later. The `initialize.mjs` file:
+
+1. Requires `init.js`, which calls `tracer.init()` with default configuration.
+2. Registers `loader-hook.mjs` via `module.register()`, which hooks into ESM module loading so instrumented packages are properly wrapped.
+
+You can also set this via the `NODE_OPTIONS` environment variable:
+
+```bash
+NODE_OPTIONS='--import dd-trace/initialize.mjs' node app.mjs
+```
+
+This is useful for frameworks or test runners that spawn child processes.
+
+### Configuring the tracer with --import
+
+When using `--import`, the tracer is auto-initialized with environment variable configuration. Set options using environment variables before starting the process:
+
+```bash
+DD_SERVICE=my-service \
+DD_ENV=production \
+DD_VERSION=1.2.3 \
+node --import dd-trace/initialize.mjs app.mjs
+```
+
+For programmatic configuration, use the `register()` approach described below.
+
+## Approach 2: Programmatic registration with register.js
+
+If you need to configure the tracer programmatically before initializing it, use `register.js` in a separate CJS setup file:
+
+<Steps>
+  <Step title="Create a CJS setup file">
+    Create a file named `instrument.cjs` (CommonJS format required):
+
+    ```javascript instrument.cjs
+    'use strict'
+
+    const tracer = require('dd-trace')
+
+    tracer.init({
+      service: 'my-service',
+      env: 'production',
+      logInjection: true,
+    })
+
+    require('dd-trace/register')
+    ```
+
+    `dd-trace/register` calls `module.register()` to activate the ESM loader hook. It requires Node.js 20.6.0 or later (where `module.register` was stabilized).
+  </Step>
+  <Step title="Load the setup file with --require">
+    Use `--require` (not `--import`) to load the CJS setup file:
+
+    ```bash
+    node --require ./instrument.cjs app.mjs
+    ```
+  </Step>
+</Steps>
+
+<Note>
+`register.js` uses `module.register()` which is available in Node.js 20.6.0+. For earlier versions, use the `--import` approach or the loader approach described below.
+</Note>
+
+## Approach 3: --loader flag (experimental)
+
+The `--loader` flag is the original ESM instrumentation mechanism in dd-trace. It is still supported but considered experimental and may be removed in a future Node.js version.
+
+```bash
+node --loader dd-trace/initialize.mjs app.mjs
+```
+
+When used as a loader, `initialize.mjs` acts as a custom ESM loader hook that intercepts module loads and injects the tracer. The same file works for both `--import` and `--loader` — it detects which mode it is running in automatically.
+
+<Warning>
+Node.js has issued deprecation warnings for the `--loader` flag in some versions. Use `--import` when possible.
+</Warning>
+
+## How the loader hook works
+
+The `loader-hook.mjs` file powers ESM instrumentation. It uses [import-in-the-middle](https://github.com/DataDog/import-in-the-middle) to intercept module loads and wrap exports from instrumented packages.
+
+The hook:
+- Builds an inclusion list from all known instrumented packages (derived from `datadog-instrumentations`)
+- Excludes a set of known-incompatible modules (`import-in-the-middle` internals, some AI SDK shims)
+- Rewrites instrumented module exports to proxy through the diagnostic channel used for instrumentation
+
+You do not need to reference `loader-hook.mjs` directly — it is loaded automatically by `initialize.mjs` or `register.js`.
+
+## TypeScript with ESM
+
+TypeScript projects using `"module": "NodeNext"` or `"module": "ESNext"` output ESM. The same approaches apply:
+
+```bash
+# After compiling TypeScript to ESM
+node --import dd-trace/initialize.mjs dist/app.js
+```
+
+For `ts-node` with ESM:
+
+```bash
+node --import dd-trace/initialize.mjs --loader ts-node/esm src/app.ts
+```
+
+For `tsx`:
+
+```bash
+node --import dd-trace/initialize.mjs --import tsx/esm src/app.ts
+```
+
+## Limitations
+
+<Warning>
+Not all dd-trace plugins fully support ESM. Plugins that instrument packages which themselves use ESM may have limited compatibility. Check the individual integration documentation for ESM support status.
+</Warning>
+
+- Some plugins that patch module internals at load time work differently under ESM. The instrumentation wraps exports rather than mutating the module object in place.
+- ESM does not support synchronous `require()`, so any plugin that relies on lazy `require()` inside instrumented code paths may behave differently.
+- Worker threads require separate initialization. The `initialize.mjs` file checks `isMainThread` before registering the loader hook, so worker threads started without the `--import` flag will not be instrumented.
+
+## Node.js version requirements
+
+| Approach | Minimum Node.js version |
+|---|---|
+| `--import dd-trace/initialize.mjs` | 18.19.0 |
+| `--require ./instrument.cjs` with `register.js` | 20.6.0 |
+| `--loader dd-trace/initialize.mjs` | 12.0.0 (deprecated) |

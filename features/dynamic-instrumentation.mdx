@@ -1,0 +1,106 @@
+---
+title: "Dynamic Instrumentation"
+description: "Add logs, metrics, and spans to a live Node.js application without redeployment using Datadog Dynamic Instrumentation."
+keywords: ["dynamic instrumentation", "live debugging", "probes", "snapshots", "dd-trace"]
+---
+
+Dynamic Instrumentation lets you add instrumentation to a running application without modifying code or redeploying. From the Datadog UI you define probes that capture local variable values, add log lines, or emit metrics at any line of your code.
+
+## How it works
+
+When Dynamic Instrumentation is enabled, the tracer connects to the Node.js DevTools debugger protocol. When you create a probe in Datadog, it is delivered to the running process via Remote Configuration. The tracer sets a breakpoint at the specified source location and, when execution reaches it, captures the requested data (local variables, expressions, stack frames) and uploads a snapshot to Datadog.
+
+The process continues executing immediately—there is no pause visible to end users.
+
+## Enable Dynamic Instrumentation
+
+<Steps>
+  <Step title="Enable Remote Configuration">
+    Dynamic Instrumentation requires the Datadog Agent with Remote Configuration enabled. Set the following in your Agent configuration:
+
+    ```yaml
+    remote_configuration:
+      enabled: true
+    ```
+  </Step>
+  <Step title="Enable in your application">
+    <Tabs>
+      <Tab title="Environment variable">
+        ```bash
+        DD_DYNAMIC_INSTRUMENTATION_ENABLED=true node server.js
+        ```
+      </Tab>
+      <Tab title="Programmatic">
+        ```javascript
+        const tracer = require('dd-trace').init({
+          dynamicInstrumentation: {
+            enabled: true,
+          },
+        })
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+  <Step title="Create a probe in Datadog">
+    Go to [Dynamic Instrumentation](https://app.datadoghq.com/dynamic-instrumentation) in the Datadog UI, select your service, and create a log, metric, or span probe at the source location you want to instrument.
+  </Step>
+</Steps>
+
+## Configuration options
+
+<ParamField path="dynamicInstrumentation.enabled" type="boolean" default="false">
+  Enable Dynamic Instrumentation. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_ENABLED`.
+</ParamField>
+
+<ParamField path="dynamicInstrumentation.probeFile" type="string">
+  Path to a local JSON file containing probe definitions. Useful for testing probes without a Datadog backend connection. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_PROBE_FILE`.
+</ParamField>
+
+<ParamField path="dynamicInstrumentation.captureTimeoutMs" type="number" default="15">
+  Maximum time in milliseconds allowed to capture variable values when a probe fires. Keeping this low limits the impact on request latency. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_CAPTURE_TIMEOUT_MS`.
+</ParamField>
+
+<ParamField path="dynamicInstrumentation.uploadIntervalSeconds" type="number" default="1">
+  Interval in seconds between uploads of captured snapshot data. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_UPLOAD_INTERVAL_SECONDS`.
+</ParamField>
+
+## Data redaction
+
+Dynamic Instrumentation automatically redacts values for a built-in set of sensitive identifiers (passwords, secrets, tokens, API keys, and similar). You can extend or narrow this set:
+
+<ParamField path="dynamicInstrumentation.redactedIdentifiers" type="string[]" default="[]">
+  Additional identifier names whose values should always be redacted in snapshots. Added to the built-in list. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_REDACTED_IDENTIFIERS` (comma-separated).
+</ParamField>
+
+<ParamField path="dynamicInstrumentation.redactionExcludedIdentifiers" type="string[]" default="[]">
+  Identifier names to exclude from the built-in redaction list. Use this to allow capture of values that would otherwise be redacted. Environment variable: `DD_DYNAMIC_INSTRUMENTATION_REDACTION_EXCLUDED_IDENTIFIERS` (comma-separated).
+</ParamField>
+
+```javascript
+const tracer = require('dd-trace').init({
+  dynamicInstrumentation: {
+    enabled: true,
+    redactedIdentifiers: ['customerEmail', 'internalToken'],
+    redactionExcludedIdentifiers: ['debugKey'],
+  },
+})
+```
+
+<Warning>
+  Excluding built-in identifiers from redaction may cause sensitive data to appear in snapshot captures. Review the built-in list before using `redactionExcludedIdentifiers`.
+</Warning>
+
+## Probe types
+
+| Probe type | What it captures |
+|---|---|
+| Log probe | Evaluates a message template with local variable values and emits a log entry. |
+| Metric probe | Emits a custom metric (count, gauge, or histogram) each time the probe fires. |
+| Span probe | Creates an APM span for the duration of the method containing the probe. |
+| Span decoration probe | Adds tags to the active span when the probe fires. |
+
+## Snapshot capture
+
+Log probes can capture a snapshot: the values of all local variables, method arguments, and fields on `this` at the point the probe fires. Captured data is uploaded and viewable in the Dynamic Instrumentation UI.
+
+Capture depth and collection limits are configured through the probe definition in the UI, not through the tracer options.

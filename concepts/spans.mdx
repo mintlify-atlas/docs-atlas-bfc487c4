@@ -1,0 +1,312 @@
+---
+title: "Spans"
+description: "What spans are, how to create and configure them, and how to manage the span lifecycle in dd-trace-js."
+keywords: ["spans", "tags", "startSpan", "trace", "finish", "setTag", "error"]
+---
+
+A **span** is a single named unit of work with a start time and a duration. Spans are the building blocks of traces. Each span represents one operation: an HTTP request, a database query, a cache lookup, a function call.
+
+## Anatomy of a span
+
+Every span carries:
+
+| Field | Description |
+|---|---|
+| **Operation name** | What the operation is (e.g. `express.request`, `pg.query`) |
+| **Service** | Which service produced the span |
+| **Resource** | The specific thing being acted on (e.g. `GET /users/:id`, `SELECT * FROM users`) |
+| **Type** | Category of work: `web`, `db`, `cache`, `messaging` |
+| **Start time** | When the span started (milliseconds since Unix epoch) |
+| **Duration** | How long the operation took (set when `finish()` is called) |
+| **Tags** | Key-value metadata attached to the span |
+| **Trace ID** | Links the span to its trace |
+| **Span ID** | Unique identifier for this span |
+| **Parent ID** | The span ID of the parent span (`null` for root spans) |
+
+## Span types
+
+The `type` field categorizes spans for display and analysis in Datadog:
+
+| Type | Used for |
+|---|---|
+| `web` | HTTP server requests |
+| `http` | Outbound HTTP client calls |
+| `db` | Database queries (SQL, MongoDB, Redis, etc.) |
+| `cache` | Cache operations |
+| `worker` | Background jobs and queue consumers |
+| `messaging` | Message queue producers and consumers |
+
+Automatic instrumentation sets the type for you. When creating spans manually, set the type via `TraceOptions.type`.
+
+## Span tags
+
+Tags are key-value pairs that attach metadata to a span. They appear as filterable attributes in Datadog.
+
+Standard tag names used by dd-trace:
+
+| Tag | Description |
+|---|---|
+| `service.name` | Overrides the service name for this span |
+| `resource.name` | The resource (route, query, job name) |
+| `span.type` | Span type category |
+| `http.url` | Full HTTP URL |
+| `http.method` | HTTP method |
+| `http.status_code` | HTTP response status code |
+| `error` | Set to `true` or an `Error` object to mark the span as an error |
+| `error.type` | Error class name |
+| `error.message` | Error message |
+| `error.stack` | Error stack trace |
+
+## Parent/child relationships
+
+Spans are linked in a tree by their IDs. When you create a span inside `tracer.trace()`, dd-trace automatically sets the active span as the parent. You can also specify a parent explicitly with `childOf`.
+
+```javascript
+const tracer = require('dd-trace')
+
+// parentSpan is inferred from the current async context
+tracer.trace('parent.operation', (parentSpan) => {
+  // childSpan is automatically a child of parentSpan
+  tracer.trace('child.operation', (childSpan) => {
+    // ...
+  })
+})
+```
+
+To explicitly override the parent:
+
+```javascript
+const childSpan = tracer.startSpan('child.operation', {
+  childOf: parentSpan,  // explicit parent
+})
+```
+
+To create a root span with no parent even when one is active:
+
+```javascript
+const rootSpan = tracer.startSpan('background.job', {
+  childOf: null,  // explicitly no parent
+})
+```
+
+## Creating spans with `tracer.trace()`
+
+`tracer.trace()` is the recommended way to create a span. It creates the span, activates it on the scope, and automatically finishes it when the function completes — whether that is a resolved promise, a called callback, or a completed synchronous function.
+
+<Steps>
+  <Step title="Basic usage">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    async function fetchUser(userId) {
+      return tracer.trace('db.user.fetch', {
+        service: 'user-service',
+        resource: `SELECT users WHERE id = ${userId}`,
+        type: 'db',
+        tags: { 'db.type': 'postgresql' },
+      }, async (span) => {
+        span.setTag('user.id', userId)
+        return db.query('SELECT * FROM users WHERE id = $1', [userId])
+      })
+    }
+    ```
+  </Step>
+  <Step title="With error handling">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    async function processPayment(orderId) {
+      return tracer.trace('payment.process', { resource: orderId }, async (span) => {
+        span.setTag('order.id', orderId)
+
+        try {
+          const result = await paymentGateway.charge(orderId)
+          span.setTag('payment.status', result.status)
+          return result
+        } catch (err) {
+          // tracer.trace() sets error tags automatically when a promise rejects.
+          // You can also set them manually for more context:
+          span.setTag('error', err)
+          span.setTag('payment.failure_reason', err.code)
+          throw err
+        }
+      })
+    }
+    ```
+  </Step>
+</Steps>
+
+## Creating spans with `tracer.startSpan()`
+
+`tracer.startSpan()` gives you direct control over the span lifecycle. You are responsible for calling `span.finish()`. Use this when you need to start and finish a span across asynchronous boundaries that `tracer.trace()` cannot handle automatically.
+
+```javascript
+// Signature:
+// tracer.startSpan(name: string, options?: SpanOptions): Span
+
+const span = tracer.startSpan('file.upload', {
+  childOf: tracer.scope().active(),  // inherit from current context
+  tags: {
+    'file.name': filename,
+    'file.size': fileSize,
+  },
+  startTime: Date.now(),
+})
+
+// ... perform the operation ...
+
+span.finish()  // you must call this manually
+```
+
+<Note>
+  Spans created with `tracer.startSpan()` are not automatically activated on the scope. Other spans created while this span is open will not automatically become children of it unless you activate it with `tracer.scope().activate(span, fn)` or pass it explicitly as `childOf`.
+</Note>
+
+## `SpanOptions` reference
+
+```typescript
+interface SpanOptions {
+  childOf?: Span | SpanContext | null
+  tags?: { [key: string]: any }
+  startTime?: number
+  references?: Reference[]
+  integrationName?: string
+}
+```
+
+| Option | Type | Description |
+|---|---|---|
+| `childOf` | `Span \| SpanContext \| null` | Explicit parent. `null` forces a root span. Omit to infer from async context |
+| `tags` | `object` | Tags to set at span creation |
+| `startTime` | `number` | Override start time (ms since Unix epoch) |
+| `references` | `Reference[]` | OpenTracing references (e.g. `follows_from`) |
+
+## Span lifecycle
+
+<Steps>
+  <Step title="Start the span">
+    The span begins timing when created. Tags passed at creation are set immediately.
+
+    ```javascript
+    const span = tracer.startSpan('cache.lookup', {
+      tags: { 'cache.key': key },
+    })
+    ```
+  </Step>
+  <Step title="Set tags and metadata">
+    Add or update tags at any point before the span finishes.
+
+    ```javascript
+    span.setTag('cache.hit', false)
+    span.setTag('db.rows_returned', rows.length)
+
+    // Set multiple tags at once
+    span.addTags({
+      'http.status_code': response.status,
+      'http.url': response.url,
+    })
+    ```
+  </Step>
+  <Step title="Finish the span">
+    Call `span.finish()` to record the duration and send the span for export. Optionally pass a finish time.
+
+    ```javascript
+    span.finish()           // use current time
+    span.finish(endTime)    // provide explicit finish time (ms since epoch)
+    ```
+
+    After `finish()` is called, the span is immutable. Subsequent `setTag()` calls have no effect.
+  </Step>
+</Steps>
+
+## Setting tags
+
+```javascript
+// Set a single tag
+span.setTag('user.id', '123')
+span.setTag('http.status_code', 200)
+span.setTag('cache.hit', true)
+
+// Set multiple tags at once
+span.addTags({
+   'db.type': 'postgresql',
+  'db.name': 'mydb',
+  'db.rows': 42,
+})
+```
+
+Tag keys and values must be strings, numbers, or booleans. Nested objects are not supported — flatten them into individual tags.
+
+## Error handling in spans
+
+Mark a span as an error by setting the `error` tag:
+
+<Tabs>
+  <Tab title="With tracer.trace()">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    // tracer.trace() automatically sets error tags when a promise rejects
+    // or a synchronous error is thrown. No extra code needed.
+    await tracer.trace('payment.charge', async (span) => {
+      throw new Error('Card declined')  // error tags set automatically
+    })
+    ```
+  </Tab>
+  <Tab title="With tracer.startSpan()">
+    ```javascript
+    const tracer = require('dd-trace')
+
+    const span = tracer.startSpan('payment.charge')
+
+    try {
+      await chargeCard()
+      span.finish()
+    } catch (err) {
+      // Set error tags manually when using startSpan()
+      span.setTag('error', err)  // sets error.type, error.message, error.stack
+      span.finish()
+      throw err
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Setting `span.setTag('error', err)` where `err` is an `Error` instance automatically populates `error.type`, `error.message`, and `error.stack`.
+
+## Full example
+
+```javascript
+const tracer = require('dd-trace').init({ service: 'order-service' })
+
+async function createOrder(cart) {
+  return tracer.trace('order.create', {
+    resource: 'POST /orders',
+    type: 'web',
+    tags: { 'cart.item_count': cart.items.length },
+  }, async (span) => {
+
+    // Nested spans become children automatically
+    const inventory = await tracer.trace('inventory.check', async () => {
+      return inventoryService.check(cart.items)
+    })
+
+    if (!inventory.available) {
+      span.setTag('order.status', 'out_of_stock')
+      throw new Error('Items out of stock')
+    }
+
+    const order = await tracer.trace('db.order.insert', {
+      type: 'db',
+      resource: 'INSERT INTO orders',
+    }, async () => {
+      return db.insertOrder(cart)
+    })
+
+    span.setTag('order.id', order.id)
+    span.setTag('order.status', 'created')
+
+    return order
+  })
+}
+```

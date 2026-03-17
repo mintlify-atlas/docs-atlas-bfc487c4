@@ -1,0 +1,364 @@
+---
+title: "AppSec API"
+description: "Reference for the tracer.appsec namespace — user event tracking, request blocking, and user attribution."
+---
+
+The `tracer.appsec` namespace provides the Application Security Management (ASM) SDK. Use it to track authentication events, custom security events, and to integrate user blocking into your application logic.
+
+<Note>
+  AppSec must be enabled before these APIs have any effect. Enable it with `appsec: true` in `TracerOptions` or by setting `DD_APPSEC_ENABLED=true`.
+</Note>
+
+```javascript
+const tracer = require('dd-trace').init({ appsec: true });
+const { appsec } = tracer;
+```
+
+---
+
+## User interface
+
+Several AppSec methods accept a `User` object.
+
+<ResponseField name="id" type="string" required>
+  Unique identifier of the user. Required.
+</ResponseField>
+
+<ResponseField name="email" type="string">
+  Email address of the user.
+</ResponseField>
+
+<ResponseField name="name" type="string">
+  Display name of the user.
+</ResponseField>
+
+<ResponseField name="session_id" type="string">
+  Session ID of the user.
+</ResponseField>
+
+<ResponseField name="role" type="string">
+  Role the user is acting under.
+</ResponseField>
+
+<ResponseField name="scope" type="string">
+  Granted authorizations or OAuth scopes.
+</ResponseField>
+
+<ResponseField name="[key: string]" type="string">
+  Additional custom string fields.
+</ResponseField>
+
+---
+
+## setUser
+
+```typescript
+tracer.appsec.setUser(user: User): void
+```
+
+Links an authenticated user to the current trace. This enables user-level visibility and allows AppSec rules to evaluate the user against block lists.
+
+<Note>This method is in beta and may change in future versions.</Note>
+
+### Parameters
+
+<ParamField path="user" type="User" required>
+  Properties of the authenticated user. See the [User interface](#user-interface) above.
+</ParamField>
+
+### Example
+
+```javascript
+app.use((req, res, next) => {
+  if (req.user) {
+    tracer.appsec.setUser({
+      id: req.user.id,
+      email: req.user.email,
+      name: req.user.displayName,
+    });
+  }
+  next();
+});
+```
+
+---
+
+## isUserBlocked
+
+```typescript
+tracer.appsec.isUserBlocked(user: User): boolean
+```
+
+Checks whether the given user should be blocked according to AppSec rules. If no user is currently linked to the trace, this also links the user.
+
+<Note>This method is in beta and may change in future versions.</Note>
+
+### Parameters
+
+<ParamField path="user" type="User" required>
+  The user to check.
+</ParamField>
+
+### Returns
+
+<ResponseField name="blocked" type="boolean">
+  `true` if the user should be blocked, `false` otherwise.
+</ResponseField>
+
+### Example
+
+```javascript
+app.post('/login', async (req, res) => {
+  const user = await authenticateUser(req.body);
+
+  if (tracer.appsec.isUserBlocked(user)) {
+    tracer.appsec.blockRequest(req, res);
+    return; // stop processing the request
+  }
+
+  res.json({ token: generateToken(user) });
+});
+```
+
+---
+
+## blockRequest
+
+```typescript
+tracer.appsec.blockRequest(req?: IncomingMessage, res?: OutgoingMessage): boolean
+```
+
+Sends a blocking response to the client based on the request `Accept` header (HTML or JSON) and ends the response. **You must stop processing the request after calling this method.**
+
+<Warning>
+  After calling `blockRequest()`, do not continue processing the request or writing to `res`. The response has already been ended.
+</Warning>
+
+<Note>This method is in beta and may change in future versions.</Note>
+
+### Parameters
+
+<ParamField path="req" type="IncomingMessage">
+  The request object. Defaults to the active request if omitted.
+</ParamField>
+
+<ParamField path="res" type="OutgoingMessage">
+  The response object. Defaults to the active response if omitted.
+</ParamField>
+
+### Returns
+
+<ResponseField name="success" type="boolean">
+  `true` if the blocking response was sent successfully.
+</ResponseField>
+
+### Example
+
+```javascript
+if (tracer.appsec.isUserBlocked(user)) {
+  const blocked = tracer.appsec.blockRequest(req, res);
+  return; // must stop here
+}
+```
+
+---
+
+## trackCustomEvent
+
+```typescript
+tracer.appsec.trackCustomEvent(
+  eventName: string,
+  metadata?: { [key: string]: string }
+): void
+```
+
+Links a custom security event to the current trace. Use this to track application-specific events (e.g., password reset, privilege escalation) for visibility in the ASM Events Explorer.
+
+<Note>This method is in beta and may change in future versions.</Note>
+
+### Parameters
+
+<ParamField path="eventName" type="string" required>
+  A unique name for the event (e.g., `'users.password_reset'`).
+</ParamField>
+
+<ParamField path="metadata" type="object">
+  Optional key-value string pairs to attach to the event.
+</ParamField>
+
+### Example
+
+```javascript
+tracer.appsec.trackCustomEvent('users.password_reset', {
+  'usr.id': userId,
+  email: maskedEmail,
+});
+```
+
+---
+
+## eventTrackingV2
+
+The `tracer.appsec.eventTrackingV2` object provides a revised login event tracking API that decouples the login identifier from the user object.
+
+```javascript
+const { eventTrackingV2 } = tracer.appsec;
+```
+
+### trackUserLoginSuccess
+
+```typescript
+// With user object
+eventTrackingV2.trackUserLoginSuccess(
+  login: string,
+  user?: User | null,
+  metadata?: any
+): void
+
+// With explicit userId string
+eventTrackingV2.trackUserLoginSuccess(
+  login: string,
+  userId: string,
+  metadata?: any
+): void
+```
+
+Links a successful login event to the current trace and associates the user with AppSec.
+
+<ParamField path="login" type="string" required>
+  The login key used to authenticate (e.g., username or email).
+</ParamField>
+
+<ParamField path="user" type="User | null">
+  The authenticated user object. Internally calls `appsec.setUser()`. Pass `null` if no user object is available.
+</ParamField>
+
+<ParamField path="userId" type="string">
+  Alternatively, the user's identifier as a plain string.
+</ParamField>
+
+<ParamField path="metadata" type="any">
+  Custom fields to attach to the login success event.
+</ParamField>
+
+### trackUserLoginFailure
+
+```typescript
+// With exists flag
+eventTrackingV2.trackUserLoginFailure(
+  login: string,
+  exists: boolean,
+  metadata?: any
+): void
+
+// Without exists flag
+eventTrackingV2.trackUserLoginFailure(
+  login: string,
+  metadata?: any
+): void
+```
+
+Links a failed login event to the current trace.
+
+<ParamField path="login" type="string" required>
+  The login key that was attempted.
+</ParamField>
+
+<ParamField path="exists" type="boolean">
+  Whether the user account exists. Helps AppSec distinguish account enumeration attacks.
+</ParamField>
+
+<ParamField path="metadata" type="any">
+  Custom fields to attach to the login failure event.
+</ParamField>
+
+### Example
+
+```javascript
+const { eventTrackingV2 } = tracer.appsec;
+
+app.post('/login', async (req, res) => {
+  const { username, password } = req.body;
+
+  const user = await db.findUser(username);
+
+  if (!user || !await verifyPassword(user, password)) {
+    eventTrackingV2.trackUserLoginFailure(
+      username,
+      !!user, // exists
+      { 'ip': req.ip }
+    );
+    return res.status(401).json({ error: 'Invalid credentials' });
+  }
+
+  eventTrackingV2.trackUserLoginSuccess(username, user);
+  res.json({ token: generateToken(user) });
+});
+```
+
+---
+
+## Deprecated methods
+
+The following methods are deprecated in favor of `eventTrackingV2` but remain available.
+
+### trackUserLoginSuccessEvent
+
+```typescript
+tracer.appsec.trackUserLoginSuccessEvent(
+  user: User,
+  metadata?: { [key: string]: string }
+): void
+```
+
+<Warning>Deprecated. Use `tracer.appsec.eventTrackingV2.trackUserLoginSuccess` instead.</Warning>
+
+Links a successful login event to the current trace.
+
+<ParamField path="user" type="User" required>
+  Properties of the authenticated user.
+</ParamField>
+
+<ParamField path="metadata" type="object">
+  Optional key-value string metadata.
+</ParamField>
+
+### trackUserLoginFailureEvent
+
+```typescript
+tracer.appsec.trackUserLoginFailureEvent(
+  userId: string,
+  exists: boolean,
+  metadata?: { [key: string]: string }
+): void
+```
+
+<Warning>Deprecated. Use `tracer.appsec.eventTrackingV2.trackUserLoginFailure` instead.</Warning>
+
+<ParamField path="userId" type="string" required>
+  The user ID that attempted to log in.
+</ParamField>
+
+<ParamField path="exists" type="boolean" required>
+  Whether the user ID exists.
+</ParamField>
+
+<ParamField path="metadata" type="object">
+  Optional key-value string metadata.
+</ParamField>
+
+---
+
+## tracer.setUser
+
+```typescript
+tracer.setUser(user: User): Tracer
+```
+
+Links an authenticated user to the current trace at the tracer level (not scoped to `appsec`). Equivalent to `tracer.appsec.setUser()` but returns the `Tracer` instance for chaining.
+
+```javascript
+tracer.setUser({ id: 'usr-123', email: 'alice@example.com' });
+```
+
+See [Tracer API → setUser](/api/tracer#setuser) for full documentation.

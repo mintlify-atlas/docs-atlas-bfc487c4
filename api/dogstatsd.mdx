@@ -1,0 +1,298 @@
+---
+title: "DogStatsD API"
+description: "Reference for the tracer.dogstatsd namespace — custom metrics submission."
+---
+
+The `tracer.dogstatsd` namespace provides a DogStatsD client for submitting custom metrics to the Datadog Agent. Metrics are forwarded from the Agent to the Datadog platform.
+
+```javascript
+const tracer = require('dd-trace').init();
+const { dogstatsd } = tracer;
+```
+
+---
+
+## Configuration
+
+The DogStatsD client connects to the DogStatsD server running inside the Datadog Agent. Configure the host and port via `TracerOptions` or environment variables.
+
+```javascript
+tracer.init({
+  dogstatsd: {
+    hostname: 'localhost', // DD_DOGSTATSD_HOST
+    port: 8125,            // DD_DOGSTATSD_PORT
+  },
+});
+```
+
+| Option | Env var | Default |
+|---|---|---|
+| `dogstatsd.hostname` | `DD_DOGSTATSD_HOST` | `'127.0.0.1'` |
+| `dogstatsd.port` | `DD_DOGSTATSD_PORT` | `8125` |
+
+---
+
+## Tag formats
+
+All metric methods accept tags in two formats:
+
+```javascript
+// Object format
+{ env: 'production', service: 'api', version: '1.2' }
+
+// Array format
+['env:production', 'service:api', 'version:1.2']
+```
+
+Tags are combined with any global tags configured on the tracer.
+
+---
+
+## increment
+
+```typescript
+dogstatsd.increment(
+  stat: string,
+  value?: number,
+  tags?: Record<string, string | number> | string[]
+): void
+```
+
+Increments a counter metric by the specified value.
+
+### Parameters
+
+<ParamField path="stat" type="string" required>
+  The dot-separated metric name (e.g., `'app.requests.total'`).
+</ParamField>
+
+<ParamField path="value" type="number" default="1">
+  The amount to increment the counter by.
+</ParamField>
+
+<ParamField path="tags" type="Record<string, string | number> | string[]">
+  Tags to attach to this metric submission.
+</ParamField>
+
+### Example
+
+```javascript
+// Count a request
+dogstatsd.increment('app.requests.total', 1, { endpoint: '/api/users', method: 'GET' });
+
+// Shorthand (value defaults to 1)
+dogstatsd.increment('app.cache.hits');
+
+// Array tag format
+dogstatsd.increment('app.errors', 1, ['type:validation', 'service:auth']);
+```
+
+---
+
+## decrement
+
+```typescript
+dogstatsd.decrement(
+  stat: string,
+  value?: number,
+  tags?: Record<string, string | number> | string[]
+): void
+```
+
+Decrements a counter metric by the specified value.
+
+### Parameters
+
+<ParamField path="stat" type="string" required>
+  The dot-separated metric name.
+</ParamField>
+
+<ParamField path="value" type="number" default="1">
+  The amount to decrement the counter by.
+</ParamField>
+
+<ParamField path="tags" type="Record<string, string | number> | string[]">
+  Tags to attach to this metric submission.
+</ParamField>
+
+### Example
+
+```javascript
+// Track active connections
+dogstatsd.increment('app.connections.active', 1, { region: 'us-east-1' });
+// ... connection closed ...
+dogstatsd.decrement('app.connections.active', 1, { region: 'us-east-1' });
+```
+
+---
+
+## gauge
+
+```typescript
+dogstatsd.gauge(
+  stat: string,
+  value?: number,
+  tags?: Record<string, string | number> | string[]
+): void
+```
+
+Sets a gauge metric to the given value. Gauges represent a value at a point in time (e.g., queue depth, memory usage).
+
+### Parameters
+
+<ParamField path="stat" type="string" required>
+  The dot-separated metric name.
+</ParamField>
+
+<ParamField path="value" type="number">
+  The gauge value.
+</ParamField>
+
+<ParamField path="tags" type="Record<string, string | number> | string[]">
+  Tags to attach to this metric submission.
+</ParamField>
+
+### Example
+
+```javascript
+// Report queue depth
+dogstatsd.gauge('app.queue.depth', queue.length, { queue: 'email' });
+
+// Report memory usage
+dogstatsd.gauge('app.memory.heap_mb', process.memoryUsage().heapUsed / 1024 / 1024);
+```
+
+---
+
+## histogram
+
+```typescript
+dogstatsd.histogram(
+  stat: string,
+  value?: number,
+  tags?: Record<string, string | number> | string[]
+): void
+```
+
+Records a value in a histogram. Histograms compute statistical aggregations (min, max, avg, p50, p95, p99) over a flush interval. Use for measuring durations and sizes.
+
+### Parameters
+
+<ParamField path="stat" type="string" required>
+  The dot-separated metric name.
+</ParamField>
+
+<ParamField path="value" type="number">
+  The value to record.
+</ParamField>
+
+<ParamField path="tags" type="Record<string, string | number> | string[]">
+  Tags to attach to this metric submission.
+</ParamField>
+
+### Example
+
+```javascript
+const start = Date.now();
+await processJob(job);
+const durationMs = Date.now() - start;
+
+dogstatsd.histogram('app.job.duration_ms', durationMs, { job_type: job.type });
+```
+
+---
+
+## distribution
+
+```typescript
+dogstatsd.distribution(
+  stat: string,
+  value?: number,
+  tags?: Record<string, string | number> | string[]
+): void
+```
+
+Records a value as a distribution metric. Distributions are computed globally across all hosts (unlike histograms, which are per-host). Use for cross-host latency percentiles.
+
+### Parameters
+
+<ParamField path="stat" type="string" required>
+  The dot-separated metric name.
+</ParamField>
+
+<ParamField path="value" type="number">
+  The value to record.
+</ParamField>
+
+<ParamField path="tags" type="Record<string, string | number> | string[]">
+  Tags to attach to this metric submission.
+</ParamField>
+
+### Example
+
+```javascript
+dogstatsd.distribution('app.request.latency_ms', responseTimeMs, {
+  route: req.path,
+  method: req.method,
+  status: res.statusCode,
+});
+```
+
+---
+
+## flush
+
+```typescript
+dogstatsd.flush(): void
+```
+
+Forces any buffered metrics to be sent to the DogStatsD agent immediately.
+
+<Note>
+  This method is experimental and may be removed in a future version.
+</Note>
+
+### Example
+
+```javascript
+// Ensure metrics are sent before process exit
+process.on('beforeExit', () => {
+  dogstatsd.flush();
+});
+```
+
+---
+
+## Full example
+
+```javascript
+const tracer = require('dd-trace').init({
+  service: 'payment-service',
+  dogstatsd: { hostname: 'localhost', port: 8125 },
+});
+const { dogstatsd } = tracer;
+
+async function processPayment(payment) {
+  const start = Date.now();
+  dogstatsd.increment('payments.attempts', 1, { method: payment.method });
+
+  try {
+    const result = await chargeCard(payment);
+    dogstatsd.increment('payments.success', 1, { method: payment.method });
+    dogstatsd.distribution('payments.amount_usd', payment.amount, {
+      method: payment.method,
+    });
+    return result;
+  } catch (err) {
+    dogstatsd.increment('payments.failure', 1, {
+      method: payment.method,
+      error: err.code,
+    });
+    throw err;
+  } finally {
+    dogstatsd.histogram('payments.duration_ms', Date.now() - start, {
+      method: payment.method,
+    });
+  }
+}
+```

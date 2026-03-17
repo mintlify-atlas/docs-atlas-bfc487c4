@@ -1,0 +1,166 @@
+---
+title: "Scope API"
+description: "Reference for the Scope interface, which tracks the active span across asynchronous operations."
+---
+
+The `Scope` manages the currently active span in an asynchronous execution context. dd-trace uses Node.js `AsyncLocalStorage` under the hood to carry the active span through callbacks, promises, and async/await without requiring manual context passing.
+
+Access the scope via `tracer.scope()`.
+
+```typescript
+const scope: tracer.Scope = tracer.scope();
+```
+
+---
+
+## active
+
+```typescript
+active(): Span | null
+```
+
+Returns the currently active span, or `null` if there is no active span in the current async context.
+
+### Returns
+
+<ResponseField name="span" type="Span | null">
+  The active span, or `null`.
+</ResponseField>
+
+### Example
+
+```javascript
+function addUserTag(userId) {
+  const span = tracer.scope().active();
+  if (span) {
+    span.setTag('user.id', userId);
+  }
+}
+```
+
+---
+
+## activate
+
+```typescript
+activate<T>(span: Span, fn: (...args: any[]) => T): T
+```
+
+Activates the given span for the duration of `fn`. Within `fn` (and any async operations it starts), `scope.active()` will return this span. The previous active span is restored after `fn` returns.
+
+### Parameters
+
+<ParamField path="span" type="Span" required>
+  The span to activate.
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The function to execute with the span active in scope.
+</ParamField>
+
+### Returns
+
+The return value of `fn`.
+
+### Example
+
+```javascript
+const span = tracer.startSpan('background.job');
+
+tracer.scope().activate(span, () => {
+  // span is now the active span inside this function and
+  // any async work it starts
+  doAsyncWork();
+  console.log(tracer.scope().active() === span); // true
+});
+
+span.finish();
+```
+
+---
+
+## bind
+
+```typescript
+bind<T extends (...args: any[]) => void>(fn: T, span?: Span | null): T
+bind<V, T extends (...args: any[]) => V>(fn: T, span?: Span | null): T
+bind<T>(fn: Promise<T>, span?: Span | null): Promise<T>
+```
+
+Binds a function or promise to a span, so that when the function is called (or when the promise settles), the bound span is the active span. If `span` is omitted, the currently active span is used.
+
+This is useful when passing callbacks across async boundaries where the scope would otherwise be lost.
+
+### Parameters
+
+<ParamField path="fn" type="Function | Promise<T>" required>
+  The function or promise to bind.
+</ParamField>
+
+<ParamField path="span" type="Span | null">
+  The span to activate when `fn` is called. Defaults to `scope.active()`. Pass `null` to explicitly bind no span.
+</ParamField>
+
+### Returns
+
+<ResponseField name="bound" type="Function | Promise<T>">
+  The bound function or promise with the same signature.
+</ResponseField>
+
+### Example
+
+```javascript
+// Bind a callback
+const span = tracer.startSpan('async.op');
+const boundCallback = tracer.scope().bind((result) => {
+  // span is active here even though we're in a different async context
+  tracer.scope().active()?.setTag('result', result);
+  span.finish();
+}, span);
+
+someEventEmitter.once('data', boundCallback);
+```
+
+```javascript
+// Bind a promise
+const span = tracer.startSpan('promise.op');
+const boundPromise = tracer.scope().bind(
+  fetch('https://api.example.com/data'),
+  span
+);
+
+boundPromise.then((res) => {
+  // span is active here
+  tracer.scope().active()?.setTag('status', res.status);
+  span.finish();
+});
+```
+
+---
+
+## Context propagation across async boundaries
+
+dd-trace automatically propagates the active span through:
+
+- `async/await`
+- `Promise` chains
+- `setTimeout` / `setInterval`
+- Node.js event emitters (when bound at creation time)
+- Streams
+
+```javascript
+tracer.trace('parent.op', async (parentSpan) => {
+  // parentSpan is active here
+
+  await Promise.all([
+    tracer.trace('child.a', async () => { /* parentSpan visible */ }),
+    tracer.trace('child.b', async () => { /* parentSpan visible */ }),
+  ]);
+
+  // parentSpan still active after awaiting
+});
+```
+
+<Tip>
+  If you find the active span is `null` inside a callback, use `scope.bind()` to capture the span at the point where the callback is created.
+</Tip>

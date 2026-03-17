@@ -1,0 +1,753 @@
+---
+title: "Tracer API"
+description: "Complete reference for the dd-trace Tracer interface."
+---
+
+The `tracer` object is the singleton entry point for the Datadog Node.js APM tracer. Import and initialize it before any other modules.
+
+<CodeGroup>
+
+```typescript TypeScript
+import tracer from 'dd-trace';
+tracer.init();
+```
+
+```javascript JavaScript
+const tracer = require('dd-trace').init();
+```
+
+</CodeGroup>
+
+---
+
+## init
+
+```typescript
+init(options?: TracerOptions): this
+```
+
+Initializes the tracer. Call this before importing any other libraries to ensure auto-instrumentation patches are applied correctly.
+
+<Warning>
+  `init()` must be called as early as possible — ideally in a dedicated entry point file that is loaded before any other imports.
+</Warning>
+
+### Parameters
+
+<ParamField path="options" type="TracerOptions">
+  Configuration options for the tracer.
+
+  <Expandable title="TracerOptions properties">
+    <ParamField path="options.service" type="string">
+      The service name for this program. Defaults to the name field in `package.json`.
+    </ParamField>
+
+    <ParamField path="options.env" type="string">
+      The application environment (e.g., `prod`, `staging`). Env var: `DD_ENV`.
+    </ParamField>
+
+    <ParamField path="options.version" type="string">
+      The application version. Defaults to the version field in `package.json`. Env var: `DD_VERSION`.
+    </ParamField>
+
+    <ParamField path="options.hostname" type="string" default="127.0.0.1">
+      The address of the trace agent. Env var: `DD_AGENT_HOST`.
+    </ParamField>
+
+    <ParamField path="options.port" type="number | string" default="8126">
+      The port of the trace agent. Env var: `DD_TRACE_AGENT_PORT`.
+    </ParamField>
+
+    <ParamField path="options.url" type="string">
+      The full URL of the trace agent. Takes priority over `hostname` and `port`. Env var: `DD_TRACE_AGENT_URL`.
+    </ParamField>
+
+    <ParamField path="options.sampleRate" type="number">
+      Ingestion sample rate between `0` and `1`. Env var: `DD_TRACE_SAMPLE_RATE`.
+    </ParamField>
+
+    <ParamField path="options.rateLimit" type="number">
+      Global rate limit applied to sampling. Defaults to deferring to the agent. Env var: `DD_TRACE_RATE_LIMIT`.
+    </ParamField>
+
+    <ParamField path="options.samplingRules" type="SamplingRule[]" default="[]">
+      Sampling rules for priority sampling. Each rule can specify `service` (string or regex), `name` (string or regex), and `sampleRate` (number). Env var: `DD_TRACE_SAMPLING_RULES`.
+    </ParamField>
+
+    <ParamField path="options.spanSamplingRules" type="SpanSamplingRule[]" default="[]">
+      Span sampling rules to ingest single spans when the enclosing trace is dropped. Env var: `DD_SPAN_SAMPLING_RULES`.
+    </ParamField>
+
+    <ParamField path="options.tags" type="object">
+      Global tags assigned to every span. Env var: `DD_TAGS`.
+    </ParamField>
+
+    <ParamField path="options.logInjection" type="boolean" default="false">
+      Enable trace ID injection into log records for log-trace correlation. Env var: `DD_LOGS_INJECTION`.
+    </ParamField>
+
+    <ParamField path="options.runtimeMetrics" type="boolean | object" default="false">
+      Enable runtime metrics collection. Can also be an object with `enabled`, `gc`, and `eventLoop` boolean sub-fields.
+    </ParamField>
+
+    <ParamField path="options.profiling" type="boolean">
+      Enable continuous profiling. Env var: `DD_PROFILING_ENABLED`.
+    </ParamField>
+
+    <ParamField path="options.plugins" type="boolean" default="true">
+      Whether to load all built-in plugins.
+    </ParamField>
+
+    <ParamField path="options.serviceMapping" type="object">
+      Per-plugin service name overrides. Keys are plugin names, values are service name strings.
+    </ParamField>
+
+    <ParamField path="options.flushInterval" type="number" default="2000">
+      Interval in milliseconds between trace submissions to the agent. Env var: `DD_TRACE_FLUSH_INTERVAL`.
+    </ParamField>
+
+    <ParamField path="options.flushMinSpans" type="number" default="1000">
+      Number of spans before partially exporting a trace to avoid memory pressure. Env var: `DD_TRACE_PARTIAL_FLUSH_MIN_SPANS`.
+    </ParamField>
+
+    <ParamField path="options.logLevel" type="'debug' | 'info' | 'warn' | 'error'" default="'debug'">
+      Minimum log level for tracer debug output. Env var: `DD_TRACE_LOG_LEVEL`.
+    </ParamField>
+
+    <ParamField path="options.startupLogs" type="boolean" default="false">
+      Enable startup diagnostics logs. Env var: `DD_TRACE_STARTUP_LOGS`.
+    </ParamField>
+
+    <ParamField path="options.dbmPropagationMode" type="'disabled' | 'service' | 'full'" default="'disabled'">
+      Database Monitoring (DBM) to APM link mode via SQL comment injection. Env var: `DD_DBM_PROPAGATION_MODE`.
+    </ParamField>
+
+    <ParamField path="options.dsmEnabled" type="boolean" default="false">
+      Enable Data Streams Monitoring. Env var: `DD_DATA_STREAMS_ENABLED`.
+    </ParamField>
+
+    <ParamField path="options.tracePropagationStyle" type="string[] | PropagationStyle">
+      Selection and priority order of context propagation injection and extraction mechanisms. Env var: `DD_TRACE_PROPAGATION_STYLE`.
+    </ParamField>
+
+    <ParamField path="options.appsec" type="boolean | object">
+      AppSec configuration. Pass `true` to enable with defaults, or an object for fine-grained control. Env var: `DD_APPSEC_ENABLED`.
+    </ParamField>
+
+    <ParamField path="options.llmobs" type="LLMObsEnableOptions">
+      LLM Observability configuration. Env var: `DD_LLMOBS_ENABLED`.
+    </ParamField>
+
+    <ParamField path="options.dogstatsd" type="object">
+      DogStatsD agent options. Contains `hostname` (env: `DD_DOGSTATSD_HOST`) and `port` (default `8125`, env: `DD_DOGSTATSD_PORT`).
+    </ParamField>
+
+    <ParamField path="options.logger" type="object">
+      Custom logger used by the tracer. Must implement `error()`, `warn()`, `info()`, and `debug()` methods.
+    </ParamField>
+
+    <ParamField path="options.clientIpEnabled" type="boolean" default="false">
+      Enable client IP collection from relevant HTTP headers. Env var: `DD_TRACE_CLIENT_IP_ENABLED`.
+    </ParamField>
+
+    <ParamField path="options.reportHostname" type="boolean" default="false">
+      Report the hostname of the service host as a tag. Env var: `DD_TRACE_REPORT_HOSTNAME`.
+    </ParamField>
+
+    <ParamField path="options.apmTracingEnabled" type="boolean" default="true">
+      Disable APM tracing when using standalone products such as standalone AppSec. Env var: `DD_APM_TRACING_ENABLED`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Tracer">
+  The tracer instance, allowing chained calls.
+</ResponseField>
+
+### Example
+
+```javascript
+const tracer = require('dd-trace').init({
+  service: 'my-service',
+  env: 'production',
+  version: '1.2.3',
+  logInjection: true,
+  sampleRate: 0.5,
+  tags: { team: 'backend' },
+});
+```
+
+---
+
+## startSpan
+
+```typescript
+startSpan(name: string, options?: SpanOptions): Span
+```
+
+Creates and returns a new span. The span is not automatically made active in the current async context — use `trace()` if you want the span activated automatically.
+
+### Parameters
+
+<ParamField path="name" type="string" required>
+  The operation name for the span.
+</ParamField>
+
+<ParamField path="options" type="SpanOptions">
+  Options for span creation.
+
+  <Expandable title="SpanOptions properties">
+    <ParamField path="options.childOf" type="Span | SpanContext | null">
+      Parent span or context. Pass `null` to explicitly create a root span with no parent, even when an active span exists in the current context. If omitted, the parent is inferred from async context.
+    </ParamField>
+
+    <ParamField path="options.tags" type="object">
+      Key-value pairs to set as tags on the span at creation.
+    </ParamField>
+
+    <ParamField path="options.startTime" type="number">
+      Explicit start time for the span in milliseconds since the Unix epoch.
+    </ParamField>
+
+    <ParamField path="options.references" type="Reference[]">
+      An array of OpenTracing `Reference` objects for span relationships.
+    </ParamField>
+
+    <ParamField path="options.integrationName" type="string">
+      Optional name of the integration that created this span.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Returns
+
+<ResponseField name="span" type="Span">
+  A new `Span` instance.
+</ResponseField>
+
+### Example
+
+```javascript
+const span = tracer.startSpan('web.request', {
+  childOf: parentSpan,
+  tags: { 'http.method': 'GET', 'http.url': '/users' },
+});
+
+try {
+  // do work
+} finally {
+  span.finish();
+}
+```
+
+---
+
+## trace
+
+```typescript
+trace<T>(name: string, fn: (span: Span) => T): T
+trace<T>(name: string, fn: (span: Span, done: (error?: Error) => void) => T): T
+trace<T>(name: string, options: TraceOptions & SpanOptions, fn: (span?: Span, done?: (error?: Error) => void) => T): T
+```
+
+Instruments a function by creating a span that is automatically activated in the current async context for the duration of the function. The span finishes automatically when:
+
+- The function returns a promise (finishes on resolve or reject).
+- The function accepts a `done` callback as its second parameter (finishes when called).
+- The function is synchronous and neither of the above applies.
+
+### Parameters
+
+<ParamField path="name" type="string" required>
+  The operation name for the span.
+</ParamField>
+
+<ParamField path="options" type="TraceOptions & SpanOptions">
+  Optional span configuration merged from `TraceOptions` and `SpanOptions`.
+
+  <Expandable title="TraceOptions properties">
+    <ParamField path="options.resource" type="string">
+      The resource being traced (max 5000 characters).
+    </ParamField>
+
+    <ParamField path="options.service" type="string">
+      The service name for this span (max 100 characters).
+    </ParamField>
+
+    <ParamField path="options.type" type="string">
+      The type of request (e.g., `web`, `db`, `cache`).
+    </ParamField>
+
+    <ParamField path="options.links" type="array">
+      An array of span link objects: `{ context: SpanContext, attributes?: object }`.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The function to instrument. Receives the active span as its first argument. Optionally accepts a `done` callback as the second argument for async flows without promises.
+</ParamField>
+
+### Returns
+
+The return value of `fn`.
+
+### Example
+
+<CodeGroup>
+
+```javascript Promise-based
+const result = await tracer.trace('database.query', async (span) => {
+  span.setTag('db.name', 'users');
+  return db.query('SELECT * FROM users');
+});
+```
+
+```javascript Callback-based
+tracer.trace('file.read', (span, done) => {
+  fs.readFile('data.txt', (err, data) => {
+    if (err) span.setTag('error', err);
+    done(err);
+  });
+});
+```
+
+```javascript With options
+tracer.trace('order.process', { resource: 'orders', service: 'billing' }, (span) => {
+  processOrder();
+});
+```
+
+</CodeGroup>
+
+---
+
+## wrap
+
+```typescript
+wrap<T>(name: string, fn: T): T
+wrap<T>(name: string, options: TraceOptions & SpanOptions, fn: T): T
+wrap<T>(name: string, options: (...args: any[]) => TraceOptions & SpanOptions, fn: T): T
+```
+
+Wraps a function so that every call creates a span activated on its scope. The span finishes automatically using the same rules as `trace()`. Unlike `trace()`, `wrap()` returns a new function rather than executing immediately.
+
+### Parameters
+
+<ParamField path="name" type="string" required>
+  The operation name for spans created by the wrapped function.
+</ParamField>
+
+<ParamField path="options" type="TraceOptions & SpanOptions | function">
+  Static options or a function that receives the same arguments as `fn` and returns options dynamically.
+</ParamField>
+
+<ParamField path="fn" type="function" required>
+  The function to wrap.
+</ParamField>
+
+### Returns
+
+A wrapped version of `fn` with the same signature.
+
+### Example
+
+```javascript
+const wrappedHandler = tracer.wrap('http.handler', { service: 'api' }, (req, res) => {
+  res.end('ok');
+});
+
+// Dynamic options based on arguments
+const wrappedQuery = tracer.wrap(
+  'db.query',
+  (sql) => ({ resource: sql.split(' ')[0] }),
+  (sql) => db.query(sql)
+);
+```
+
+---
+
+## inject
+
+```typescript
+inject(spanContext: SpanContext | Span, format: string, carrier: any): void
+```
+
+Injects span context into a carrier object for cross-process propagation.
+
+### Parameters
+
+<ParamField path="spanContext" type="SpanContext | Span" required>
+  The `SpanContext` to inject. You may also pass a `Span` directly, in which case its context is used.
+</ParamField>
+
+<ParamField path="format" type="string" required>
+  The carrier format. Use constants from `require('dd-trace/ext/formats')`:
+  - `'text_map'` — plain JavaScript object
+  - `'http_headers'` — HTTP headers object
+  - `'binary'` — `Buffer`
+</ParamField>
+
+<ParamField path="carrier" type="any" required>
+  The carrier object to inject context into.
+</ParamField>
+
+### Example
+
+```javascript
+const formats = require('dd-trace/ext/formats');
+
+const headers = {};
+tracer.inject(span, formats.HTTP_HEADERS, headers);
+// headers now contains 'x-datadog-trace-id', 'x-datadog-parent-id', etc.
+await fetch('https://other-service.internal/api', { headers });
+```
+
+---
+
+## extract
+
+```typescript
+extract(format: string, carrier: any): SpanContext | null
+```
+
+Extracts a `SpanContext` from a carrier object.
+
+### Parameters
+
+<ParamField path="format" type="string" required>
+  The carrier format (same values as `inject()`).
+</ParamField>
+
+<ParamField path="carrier" type="any" required>
+  The carrier object containing propagation headers or data.
+</ParamField>
+
+### Returns
+
+<ResponseField name="spanContext" type="SpanContext | null">
+  The extracted `SpanContext`, or `null` if no context was found.
+</ResponseField>
+
+### Example
+
+```javascript
+const formats = require('dd-trace/ext/formats');
+
+app.use((req, res, next) => {
+  const parentContext = tracer.extract(formats.HTTP_HEADERS, req.headers);
+  const span = tracer.startSpan('web.request', { childOf: parentContext });
+  // ...
+});
+```
+
+---
+
+## scope
+
+```typescript
+scope(): Scope
+```
+
+Returns a reference to the current `Scope` manager, which tracks the active span across async operations.
+
+### Returns
+
+<ResponseField name="scope" type="Scope">
+  The `Scope` instance. See [Scope API](/api/scope) for available methods.
+</ResponseField>
+
+### Example
+
+```javascript
+const activeSpan = tracer.scope().active();
+if (activeSpan) {
+  activeSpan.setTag('user.id', userId);
+}
+```
+
+---
+
+## use
+
+```typescript
+use<P extends keyof Plugins>(plugin: P, config?: Plugins[P] | boolean): this
+```
+
+Enables and optionally configures a built-in plugin. Call after `init()`. Pass `false` to disable a plugin.
+
+### Parameters
+
+<ParamField path="plugin" type="string" required>
+  The name of the built-in plugin (e.g., `'express'`, `'pg'`, `'redis'`).
+</ParamField>
+
+<ParamField path="config" type="object | boolean">
+  Plugin-specific configuration object, or `false` to disable the plugin. See [Plugin configuration reference](/api/plugins) for all options.
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Tracer">
+  The tracer instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+tracer
+  .init()
+  .use('express', { service: 'my-api', headers: ['x-request-id'] })
+  .use('pg', { dbmPropagationMode: 'full' })
+  .use('redis', false); // disable redis instrumentation
+```
+
+---
+
+## setUser
+
+```typescript
+setUser(user: User): Tracer
+```
+
+Links an authenticated user to the current trace for user monitoring and AppSec tracking.
+
+### Parameters
+
+<ParamField path="user" type="User" required>
+  Properties of the authenticated user.
+
+  <Expandable title="User properties">
+    <ParamField path="user.id" type="string" required>
+      Unique identifier of the user.
+    </ParamField>
+
+    <ParamField path="user.email" type="string">
+      Email address of the user.
+    </ParamField>
+
+    <ParamField path="user.name" type="string">
+      Display name of the user.
+    </ParamField>
+
+    <ParamField path="user.session_id" type="string">
+      Session ID of the user.
+    </ParamField>
+
+    <ParamField path="user.role" type="string">
+      Role the user is acting under.
+    </ParamField>
+
+    <ParamField path="user.scope" type="string">
+      Granted authorizations or OAuth scopes.
+    </ParamField>
+
+    <ParamField path="user[key]" type="string">
+      Any additional custom string fields.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Tracer">
+  The tracer instance for chaining.
+</ResponseField>
+
+### Example
+
+```javascript
+tracer.setUser({
+  id: 'usr-123',
+  email: 'alice@example.com',
+  name: 'Alice',
+  role: 'admin',
+});
+```
+
+---
+
+## setUrl
+
+```typescript
+setUrl(url: string): this
+```
+
+Sets the URL for the trace agent after initialization. Only use this when the URL must be set after `init()` has already been called.
+
+### Parameters
+
+<ParamField path="url" type="string" required>
+  The full URL of the trace agent (e.g., `http://localhost:8126`).
+</ParamField>
+
+### Returns
+
+<ResponseField name="this" type="Tracer">
+  The tracer instance for chaining.
+</ResponseField>
+
+---
+
+## getRumData
+
+```typescript
+getRumData(): string
+```
+
+Returns an HTML string containing `<meta>` tags for correlating the current trace with a Real User Monitoring (RUM) view. Include the output in the `<head>` of server-rendered HTML.
+
+<Warning>
+  This feature requires `experimental.enableGetRumData: true` in your tracer options. The resulting HTML must not be cached because the tags are time-sensitive and user-specific.
+</Warning>
+
+### Returns
+
+<ResponseField name="html" type="string">
+  An HTML string with `<meta>` tags, or an empty string if the feature is disabled.
+</ResponseField>
+
+### Example
+
+```javascript
+app.get('/', (req, res) => {
+  const rumMeta = tracer.getRumData();
+  res.send(`<html><head>${rumMeta}</head><body>...</body></html>`);
+});
+```
+
+---
+
+## setBaggageItem
+
+```typescript
+setBaggageItem(key: string, value: string, metadata?: object): Record<string, string>
+```
+
+<Note>
+  This API is experimental and follows the [OpenTelemetry Baggage specification](https://opentelemetry.io/docs/specs/otel/baggage/api/#set-value). It operates on the currently active baggage context.
+</Note>
+
+Sets a baggage item on the current context and returns the updated baggage map.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The baggage key.
+</ParamField>
+
+<ParamField path="value" type="string" required>
+  The baggage value.
+</ParamField>
+
+<ParamField path="metadata" type="object">
+  Optional metadata associated with the baggage entry.
+</ParamField>
+
+### Returns
+
+<ResponseField name="baggage" type="Record<string, string>">
+  The updated baggage object containing all current baggage items.
+</ResponseField>
+
+---
+
+## getBaggageItem
+
+```typescript
+getBaggageItem(key: string): string | undefined
+```
+
+<Note>Experimental — follows the [OpenTelemetry Baggage get-value spec](https://opentelemetry.io/docs/specs/otel/baggage/api/#get-value).</Note>
+
+Returns the value of a specific baggage item from the current context.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The baggage key to look up.
+</ParamField>
+
+### Returns
+
+<ResponseField name="value" type="string | undefined">
+  The baggage value, or `undefined` if not set.
+</ResponseField>
+
+---
+
+## getAllBaggageItems
+
+```typescript
+getAllBaggageItems(): Record<string, string>
+```
+
+<Note>Experimental — follows the [OpenTelemetry Baggage get-all-values spec](https://opentelemetry.io/docs/specs/otel/baggage/api/#get-all-values).</Note>
+
+Returns all baggage items from the current context as a key-value map.
+
+### Returns
+
+<ResponseField name="baggage" type="Record<string, string>">
+  All current baggage items.
+</ResponseField>
+
+---
+
+## removeBaggageItem
+
+```typescript
+removeBaggageItem(key: string): Record<string, string>
+```
+
+<Note>Experimental — follows the [OpenTelemetry Baggage remove-value spec](https://opentelemetry.io/docs/specs/otel/baggage/api/#remove-value).</Note>
+
+Removes a specific baggage item from the current context.
+
+### Parameters
+
+<ParamField path="key" type="string" required>
+  The baggage key to remove.
+</ParamField>
+
+### Returns
+
+<ResponseField name="baggage" type="Record<string, string>">
+  The updated baggage object after removal.
+</ResponseField>
+
+---
+
+## removeAllBaggageItems
+
+```typescript
+removeAllBaggageItems(): Record<string, string>
+```
+
+<Note>Experimental — follows the [OpenTelemetry Baggage remove-all-values spec](https://opentelemetry.io/docs/specs/otel/baggage/api/#remove-all-values).</Note>
+
+Removes all baggage items from the current context.
+
+### Returns
+
+<ResponseField name="baggage" type="Record<string, string>">
+  An empty baggage object.
+</ResponseField>
+
+### Example
+
+```javascript
+tracer.setBaggageItem('request-id', 'abc-123');
+tracer.setBaggageItem('tenant', 'acme');
+
+console.log(tracer.getAllBaggageItems());
+// { 'request-id': 'abc-123', tenant: 'acme' }
+
+tracer.removeBaggageItem('tenant');
+console.log(tracer.getBaggageItem('tenant')); // undefined
+
+tracer.removeAllBaggageItems();
+console.log(tracer.getAllBaggageItems()); // {}
+```

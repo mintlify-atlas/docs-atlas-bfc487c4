@@ -1,97 +1,98 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "dd-trace: Node.js APM Tracer"
+description: "Datadog APM tracing client for Node.js — automatic instrumentation, distributed tracing, profiling, AppSec, and LLM observability."
 ---
 
-## Setting up
-
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dd-trace and send your first trace in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Compatibility" icon="check-circle" href="/compatibility">
+    Supported Node.js versions, frameworks, and libraries.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Configuration" icon="sliders" href="/configuration/overview">
+    Configure the tracer with options and environment variables.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/tracer">
+    Full API documentation for all public interfaces.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What is dd-trace?
 
-Everything you need to create world-class documentation.
+`dd-trace` is the official Datadog APM client library for Node.js. It captures distributed traces from your application and sends them to the Datadog Agent, which forwards them to Datadog for analysis, visualization, and alerting.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+```
+Your App → dd-trace → Datadog Agent → Datadog Platform
+```
 
-## Need inspiration?
+The library provides:
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+- **Automatic instrumentation** for 100+ popular Node.js frameworks and libraries — no code changes required for most integrations
+- **Manual instrumentation** via a simple API to trace custom code paths
+- **Distributed tracing** with context propagation across service boundaries
+- **Continuous Profiling** for CPU, memory, and heap analysis
+- **Application Security Management (AppSec)** to detect and block attacks at runtime
+- **LLM Observability** for AI/ML applications using OpenAI, Anthropic, LangChain, and more
+- **Data Streams Monitoring** for Kafka, RabbitMQ, and other messaging systems
+
+## Core features
+
+<CardGroup cols={3}>
+  <Card title="Auto Instrumentation" icon="wand-magic-sparkles" href="/instrumentation/automatic">
+    Zero-config tracing for Express, Fastify, Koa, PostgreSQL, Redis, and 100+ more.
+  </Card>
+  <Card title="Manual Tracing" icon="pen-to-square" href="/instrumentation/manual">
+    Use `tracer.trace()` and `tracer.wrap()` to instrument custom code.
+  </Card>
+  <Card title="OpenTelemetry" icon="plug" href="/instrumentation/opentelemetry">
+    Use the OpenTelemetry API with Datadog as the backend.
+  </Card>
+  <Card title="Profiling" icon="chart-line" href="/features/profiling">
+    Continuous profiling to identify performance bottlenecks.
+  </Card>
+  <Card title="AppSec" icon="shield-check" href="/features/appsec">
+    Runtime application security — WAF, RASP, and threat detection.
+  </Card>
+  <Card title="LLM Observability" icon="brain" href="/features/llm-observability">
+    Trace and monitor LLM calls, token usage, and AI pipeline performance.
+  </Card>
+</CardGroup>
+
+## Quick install
+
+<CodeGroup>
+```bash npm
+npm install dd-trace
+```
+```bash yarn
+yarn add dd-trace
+```
+```bash pnpm
+pnpm add dd-trace
+```
+</CodeGroup>
+
+<Tip>
+  Import `dd-trace` before any other module. The tracer must be initialized first to instrument your dependencies.
+</Tip>
+
+```javascript app.js
+// Must be the very first import
+const tracer = require('dd-trace').init()
+```
+
+See the [Quickstart guide](/quickstart) for a complete setup walkthrough.
+
+## Version support
+
+| Release Line | Node.js | Status |
+|---|---|---|
+| `v5` (current) | `>= 18` | **Current** |
+| `v4` | `>= 16` | EOL |
+| `v3` | `>= 14` | EOL |
+| `v2` | `>= 12` | EOL |
+
+<Note>
+  We currently maintain the `v5` release line. New projects should install `dd-trace` without specifying a version to get the latest v5 release.
+</Note>

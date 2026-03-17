@@ -1,0 +1,155 @@
+---
+title: "SpanContext API"
+description: "Reference for SpanContext — the serializable identity of a span used for distributed propagation."
+---
+
+A `SpanContext` holds the state that must be propagated to descendant spans and across process boundaries. It is logically divided into:
+
+- **Trace identity** — trace ID, span ID, and sampling flags that identify the span in the Datadog backend.
+- **Baggage** — user-defined key-value pairs that propagate across the entire trace (see `setBaggageItem` / `getBaggageItem` on `Span`).
+
+You obtain a `SpanContext` by calling `span.context()` or by extracting one from a carrier with `tracer.extract()`.
+
+```typescript
+const ctx: tracer.SpanContext = span.context();
+```
+
+---
+
+## toTraceId
+
+```typescript
+toTraceId(): string
+```
+
+Returns the string representation of the trace ID.
+
+### Returns
+
+<ResponseField name="traceId" type="string">
+  The 64-bit or 128-bit trace ID as a decimal string.
+</ResponseField>
+
+### Example
+
+```javascript
+const traceId = span.context().toTraceId();
+console.log(traceId); // '4bf92f3577b34da6'
+```
+
+---
+
+## toSpanId
+
+```typescript
+toSpanId(): string
+```
+
+Returns the string representation of the span ID.
+
+### Returns
+
+<ResponseField name="spanId" type="string">
+  The 64-bit span ID as a decimal string.
+</ResponseField>
+
+### Example
+
+```javascript
+const spanId = span.context().toSpanId();
+console.log(spanId); // 'a3ce929d0e0e4736'
+```
+
+---
+
+## toTraceparent
+
+```typescript
+toTraceparent(): string
+```
+
+Returns the W3C traceparent-formatted string used for Database Monitoring (DBM) integration and W3C trace context propagation.
+
+### Returns
+
+<ResponseField name="traceparent" type="string">
+  A W3C traceparent string, e.g. `00-4bf92f3577b34da6a3ce929d0e0e4736-a3ce929d0e0e4736-01`.
+</ResponseField>
+
+### Example
+
+```javascript
+const traceparent = span.context().toTraceparent();
+console.log(traceparent);
+// '00-4bf92f3577b34da6a3ce929d0e0e4736-a3ce929d0e0e4736-01'
+```
+
+---
+
+## Context propagation formats
+
+Use the following format constants when calling `tracer.inject()` and `tracer.extract()`. Import them from `dd-trace/ext/formats`.
+
+```javascript
+const formats = require('dd-trace/ext/formats');
+// formats.TEXT_MAP    -> 'text_map'
+// formats.HTTP_HEADERS -> 'http_headers'
+// formats.BINARY      -> 'binary'
+```
+
+| Constant | Value | Carrier type | Use case |
+|---|---|---|---|
+| `TEXT_MAP` | `'text_map'` | Plain JS object | General key-value propagation |
+| `HTTP_HEADERS` | `'http_headers'` | HTTP headers object | HTTP service-to-service calls |
+| `BINARY` | `'binary'` | `Buffer` | Binary protocols |
+
+---
+
+## Injecting and extracting context
+
+Use `tracer.inject()` and `tracer.extract()` to propagate context between services.
+
+### Injecting (producer / caller side)
+
+```javascript
+const formats = require('dd-trace/ext/formats');
+
+async function callDownstream(span) {
+  const headers = {};
+  tracer.inject(span, formats.HTTP_HEADERS, headers);
+
+  await fetch('https://other-service/api', { headers });
+}
+```
+
+### Extracting (consumer / callee side)
+
+```javascript
+const formats = require('dd-trace/ext/formats');
+
+app.use((req, res, next) => {
+  const parentContext = tracer.extract(formats.HTTP_HEADERS, req.headers);
+
+  const span = tracer.startSpan('web.request', {
+    childOf: parentContext, // null if no upstream context found
+  });
+
+  res.on('finish', () => span.finish());
+  next();
+});
+```
+
+### Propagation styles
+
+dd-trace supports multiple propagation formats simultaneously. Configure extraction priority and injection formats via `tracePropagationStyle` in `TracerOptions`, or via the `DD_TRACE_PROPAGATION_STYLE` environment variable.
+
+```javascript
+tracer.init({
+  tracePropagationStyle: {
+    inject: ['datadog', 'tracecontext'],
+    extract: ['datadog', 'tracecontext', 'b3'],
+  },
+});
+```
+
+Supported styles: `datadog`, `tracecontext` (W3C), `b3`, `b3 single header`.
